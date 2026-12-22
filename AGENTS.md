@@ -16,13 +16,14 @@
   - **`KEYS`**：必填普通文本变量。支持直观逐行格式（`path: secret` 或 `path = secret`，忽略空行与 `#` 注释，拒绝重复键）及单行/多行 JSON 对象。键与值均须非空（非纯空白）且不超过 `4096` 字符；公开对象直接省略，全公开用 `{}`。
   - **`TOKEN`**：必填普通文本变量，最长 `128` 字符且不含首尾空白，仅用于全部文件浏览页口令鉴权。
   - **`TZ`**：可选普通文本变量，默认 `Asia/Singapore`（表头显示 `GMT+8`），须为有效 IANA 时区。
-- 任意路由在进入业务逻辑前均须一次收集并展示全部配置问题（缺失或无效返回 `500`）；配置有效时，首页 `/` 默认展示 Files 页面，`/_status` 展示 Status 页面并返回英文 `R2Gate is running successfully.`。
+- 任意路由在进入业务逻辑前均须一次收集并展示全部配置问题（缺失或无效返回 `500`）；配置有效时，访问首页 `/` 以 `302` 重定向至 `/_files`（保留查询参数，与 `/_status` 对称），`/_status` 展示 Status 页面并返回英文 `R2Gate is running successfully.`。
 
 ## 路由与安全约定
 
-- 首页 `/` 与 `/_files` 均提供文件列表浏览（未带 `token`/`sig` 时仅列出公开对象；带有效 `token` 或 `cursor`+`sig` 时列出全部对象）；分页链接保持当前列表路径，后续页使用 `TOKEN` 签发的 cursor 专用 HMAC-SHA-256 签名参数 `sig`（复用同一 `CryptoKey`），不得在分页链接中重复 `TOKEN`。
+- `/` 在配置有效且不含 `object` 参数时返回 `302`（`Location: /_files` 及原始查询串，附带 `private, no-store`、`no-referrer`、`nosniff`、`noindex` 与 CORS 头，不读取 R2）；`/?object=...` 返回 `400` 且不得读取 R2。
+- `/_files` 提供文件列表浏览（未带 `token`/`sig` 时仅列出公开对象；带有效 `token` 或 `cursor`+`sig` 时列出全部对象）；分页链接固定使用 `/_files`，后续页使用 `TOKEN` 签发的 cursor 专用 HMAC-SHA-256 签名参数 `sig`（复用同一 `CryptoKey`），不得在分页链接中重复 `TOKEN`。
 - 保留 `/<Object Key>?key=<访问密钥>` 直链与 `/_files?object=<Object Key>&key=<访问密钥>` 查询页链接，首个查询分隔符固定为 `?`。
-- `/_files?object=...` 拒绝携带 `token`、`cursor`、`sig` 参数；`/?object=...` 返回 `400` 且不得读取 R2。
+- `/_files?object=...` 拒绝携带 `token`、`cursor`、`sig` 参数。
 - `/_status` 返回服务就绪状态页（`R2Gate is running successfully.`）。
 - 直链路径按标准百分号编码解码，失败、为空或超过 `4096` 字符返回 `400` 且不得读取 R2。
 - 携带且仅携带一个 `download=1` 时返回 `Content-Disposition: attachment`（RFC 5987 转义）；重复或其他值返回 `400` 且不得读取 R2。

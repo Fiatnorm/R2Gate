@@ -10,7 +10,7 @@ R2Gate 是运行在 Cloudflare Workers 或 Cloudflare Pages 上的轻量 R2 文�
 
 - **双平台单文件**：Cloudflare Workers（控制台粘贴 / Wrangler CLI）与 Cloudflare Pages 共用单个 [dist/_worker.js](dist/_worker.js)。
 - **文件访问鉴权**：公开直链、受保护密钥直链、强制下载（`download=1`）与全局跨域读取（CORS）。
-- **轻量无刷新浏览**：首页 `/` 默认打开 Files 文件页，`/_status` 显示服务状态，浏览器标题栏统一为 `R2Gate`；页面切换与分页采用无刷新 SPA 导航，支持浅暗双主题、一键复制链接与移动端正圆形纯图标操作按钮。
+- **轻量无刷新浏览**：首页 `/` 自动跳转至 `/_files` 文件页（与 `/_status` 状态页对称），浏览器标题栏统一为 `R2Gate`；侧栏保留 `Status` 在 `Files` 上方的顺序，页面切换与分页采用无刷新 SPA 导航，点击左上角 `R2Gate` 图标可整页刷新返回 `/_files`，支持浅暗双主题、一键复制链接与移动端正圆形纯图标操作按钮。
 - **S3 兼容上传**：本地 Python 脚本通过 R2 S3 Compatible API 创建或覆盖对象，自动识别常见 MIME 类型。
 
 ## 快速部署
@@ -23,7 +23,7 @@ R2Gate 是运行在 Cloudflare Workers 或 Cloudflare Pages 上的轻量 R2 文�
    - **`KEYS`**（必填）：受保护文件的访问密钥配置。
    - **`TOKEN`**（必填）：查看全部文件的浏览口令（最长 128 字符，不含首尾空格）。
    - **`TZ`**（选填）：显示时间的 IANA 时区，默认 `Asia/Singapore`（`GMT+8`）。
-4. 重新部署后访问 Worker 地址即可进入文件列表首页；访问 `/_status` 显示 `R2Gate is running successfully.` 即表示配置就绪。
+4. 重新部署后访问 Worker 地址会自动跳转至 `/_files` 文件列表页；访问 `/_status` 显示 `R2Gate is running successfully.` 即表示配置就绪。
 
 ### 方式二：Cloudflare Workers（Wrangler CLI）
 
@@ -94,11 +94,14 @@ https://example.com/_files?object=files/private.txt&key=file-key
 ### 网页浏览与状态检查
 
 ```text
-# 首页（公开文件列表）
+# 首页（302 跳转至 /_files）
 https://example.com/
 
-# 全部文件（含受保护文件；也支持 /_files?token=your-token）
-https://example.com/?token=your-token
+# 公开文件列表
+https://example.com/_files
+
+# 全部文件（含受保护文件；访问 /?token=... 也会自动保留参数跳转）
+https://example.com/_files?token=your-token
 
 # 服务状态页
 https://example.com/_status

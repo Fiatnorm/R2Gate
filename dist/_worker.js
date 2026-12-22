@@ -434,7 +434,7 @@ function navigation(activePage, filesEnabled = true) {
     ? `<span class="nav-item disabled" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h6l1.7 2H20v8.8A1.7 1.7 0 0 1 18.3 20H5.7A1.7 1.7 0 0 1 4 18.3Z"/><path d="M4 10h16"/></svg><span>Files</span></span>`
     : activePage === "files"
     ? `<span class="nav-item active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h6l1.7 2H20v8.8A1.7 1.7 0 0 1 18.3 20H5.7A1.7 1.7 0 0 1 4 18.3Z"/><path d="M4 10h16"/></svg><span>Files</span></span>`
-    : `<a class="nav-item" href="/" data-nav><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h6l1.7 2H20v8.8A1.7 1.7 0 0 1 18.3 20H5.7A1.7 1.7 0 0 1 4 18.3Z"/><path d="M4 10h16"/></svg><span>Files</span></a>`;
+    : `<a class="nav-item" href="${FILES_PATH}" data-nav><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h6l1.7 2H20v8.8A1.7 1.7 0 0 1 18.3 20H5.7A1.7 1.7 0 0 1 4 18.3Z"/><path d="M4 10h16"/></svg><span>Files</span></a>`;
   const statusItem = activePage === "status"
     ? `<span class="nav-item active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span>Status</span></span>`
     : `<a class="nav-item" href="${STATUS_PATH}" data-nav><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span>Status</span></a>`;
@@ -458,7 +458,7 @@ function appPage({ activePage, content, filesEnabled = true }) {
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
-  <header class="topbar"><a class="brand-lockup" href="/" aria-label="R2Gate home">${databaseIcon()}<span>R2Gate</span></a><div class="top-actions"><button class="theme-toggle" type="button" aria-label="Switch theme" aria-pressed="false"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg></button></div></header>
+  <header class="topbar"><a class="brand-lockup" href="${FILES_PATH}" aria-label="R2Gate home">${databaseIcon()}<span>R2Gate</span></a><div class="top-actions"><button class="theme-toggle" type="button" aria-label="Switch theme" aria-pressed="false"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg></button></div></header>
   ${navigation(activePage, filesEnabled)}
   <div class="page-shell"><main class="page-content" id="main-content" tabindex="-1">${content}</main></div>
   ${licenseDialog}
@@ -660,7 +660,7 @@ function formatContentType(object) {
     : "application/octet-stream";
 }
 
-function filesPage({ basePath = "/", objects, accessKeys, showAll, nextCursor, nextSig, timeZone, uploadedFormatter }) {
+function filesPage({ objects, accessKeys, showAll, nextCursor, nextSig, timeZone, uploadedFormatter }) {
   const timeZoneLabel = timeZone === DEFAULT_TIME_ZONE
     ? "GMT+8"
     : timeZone;
@@ -688,7 +688,7 @@ function filesPage({ basePath = "/", objects, accessKeys, showAll, nextCursor, n
     const params = new URLSearchParams();
     params.set("cursor", nextCursor);
     if (showAll) params.set("sig", nextSig);
-    nextLink = `<div class="pagination"><a class="next-button" href="${escapeHtml(`${basePath}?${params}`)}" data-nav rel="noreferrer">Next page <span aria-hidden="true">→</span></a></div>`;
+    nextLink = `<div class="pagination"><a class="next-button" href="${escapeHtml(`${FILES_PATH}?${params}`)}" data-nav rel="noreferrer">Next page <span aria-hidden="true">→</span></a></div>`;
   }
 
   const scope = showAll ? "All files" : "Public files";
@@ -804,14 +804,30 @@ export default {
       return errorResponse(500, [...new Set(configurationIssues)], isHead);
     }
 
+    if (url.pathname === "/") {
+      if (url.searchParams.has("object")) {
+        return errorResponse(400, "Bad Request", isHead);
+      }
+      return new Response(null, {
+        status: 302,
+        headers: {
+          ...CORS_HEADERS,
+          "cache-control": "private, no-store",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff",
+          "x-robots-tag": "noindex, nofollow, noarchive",
+          location: `${FILES_PATH}${url.search}`,
+        },
+      });
+    }
+
     if (url.pathname === STATUS_PATH) {
       return new Response(isHead ? null : statusPage(), {
         headers: PAGE_HEADERS,
       });
     }
 
-    const isListingRoute = (url.pathname === "/" || url.pathname === FILES_PATH) && !url.searchParams.has("object");
-    if (isListingRoute) {
+    if (url.pathname === FILES_PATH && !url.searchParams.has("object")) {
       if (url.searchParams.has("download")) {
         return errorResponse(400, "Bad Request", isHead);
       }
@@ -887,7 +903,6 @@ export default {
           nextSig = await cursorAccessToken(cursorKey, nextCursor);
         }
         const body = filesPage({
-          basePath: url.pathname,
           objects,
           accessKeys,
           showAll,

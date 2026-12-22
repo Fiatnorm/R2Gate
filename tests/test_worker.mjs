@@ -80,11 +80,11 @@ async function assertErrorPage(response, status, messages) {
   }
   assert.match(body, new RegExp(`ERROR ${status}`));
   if (isClientError) {
-    assert.match(body, /href="\/" data-nav[\s\S]*Files/);
+    assert.match(body, /href="\/_files" data-nav[\s\S]*Files/);
     assert.match(body, /Request error/);
   } else {
     assert.match(body, /class="nav-item disabled" aria-disabled="true"[\s\S]*Files/);
-    assert.doesNotMatch(body, /<a class="nav-item" href="\/" data-nav>[\s\S]*Files/);
+    assert.doesNotMatch(body, /<a class="nav-item" href="\/_files" data-nav>[\s\S]*Files/);
   }
   assert.match(body, /<button class="nav-item license" type="button" popovertarget="license-dialog" aria-haspopup="dialog">/);
   assert.match(body, /id="license-dialog" popover role="dialog" aria-labelledby="license-title"/);
@@ -105,7 +105,7 @@ test("UI scripts are hash-authorized and Copy preserves encoded file access link
     KEYS: JSON.stringify({ [key]: 'key&"value' }),
     TOKEN: "browse-token",
   };
-  for (const path of ["/", "/_status", "/_files?token=browse-token", "/missing.txt"]) {
+  for (const path of ["/_files", "/_status", "/_files?token=browse-token", "/missing.txt"]) {
     const response = await worker.fetch(new Request(`https://example.com${path}`), env);
     const body = await response.text();
     assert.match(body, /<title>R2Gate<\/title>/);
@@ -119,9 +119,9 @@ test("UI scripts are hash-authorized and Copy preserves encoded file access link
     assert.match(body, /class="theme-toggle"/);
     assert.match(body, /:root\[data-theme="light"\]/);
     assert.doesNotMatch(scripts[0][1], /browse-token|key&amp;/);
-    if (path === "/" || path.startsWith("/_files")) {
+    if (path.startsWith("/_files")) {
       const rows = [...body.matchAll(/<li class="file-row">([\s\S]*?)<\/li>/g)];
-      assert.equal(rows.length, path === "/" ? 1 : 2);
+      assert.equal(rows.length, path === "/_files" ? 1 : 2);
       for (const [, row] of rows) {
         assert.match(row, /class="copy-button"[\s\S]*class="open-button"[\s\S]*class="download-button"/);
         const open = row.match(/class="open-button" href="([^"]+)"/)[1];
@@ -129,7 +129,7 @@ test("UI scripts are hash-authorized and Copy preserves encoded file access link
         assert.equal(copy, open);
         assert.doesNotMatch(copy, /download=|token=|sig=/);
       }
-      if (path.startsWith("/_files")) {
+      if (path.includes("token=")) {
         assert.match(body, /data-copy-href="\/_files\?object=folder%2F[^\"]+&amp;key=key%26%22value"/);
       }
       assert.doesNotMatch(body, /<script>&/);
@@ -152,9 +152,14 @@ test("Pages middleware routes requests directly to dist/_worker.js without leaki
   assert.match(await ok.text(), /R2Gate is running successfully\./);
   assert.equal(nextCalled, false);
 
-  const home = await onRequest({ request: new Request("https://example.pages.dev/"), env, next });
-  assert.equal(home.status, 200);
-  assert.match(await home.text(), /Public files/);
+  const rootRedirect = await onRequest({ request: new Request("https://example.pages.dev/"), env, next });
+  assert.equal(rootRedirect.status, 302);
+  assert.equal(rootRedirect.headers.get("location"), "/_files");
+  assert.equal(nextCalled, false);
+
+  const files = await onRequest({ request: new Request("https://example.pages.dev/_files"), env, next });
+  assert.equal(files.status, 200);
+  assert.match(await files.text(), /Public files/);
   assert.equal(nextCalled, false);
 
   const blocked = await onRequest({
@@ -265,7 +270,7 @@ test("root reports deployment configuration and rejects legacy variable names", 
   assert.match(body, /R2Gate is running successfully\./);
   assert.match(body, /<h1>Status<\/h1>/);
   assert.match(body, /class="nav-item active" aria-current="page"[\s\S]*Status/);
-  assert.match(body, /href="\/" data-nav[\s\S]*Files/);
+  assert.match(body, /href="\/_files" data-nav[\s\S]*Files/);
   assert.match(body, /href="https:\/\/github\.com\/Fiatnorm\/R2Gate" target="_blank" rel="noopener noreferrer"/);
   assert.match(body, /<button class="nav-item license" type="button" popovertarget="license-dialog" aria-haspopup="dialog">/);
   assert.match(body, /href="\/favicon\.svg"/);
@@ -274,7 +279,32 @@ test("root reports deployment configuration and rejects legacy variable names", 
   assert.match(body, /\.status-view \{ display: grid; align-content: center; min-height: calc\(100vh - 240px\); \}/);
   assert.doesNotMatch(body, /class="file-list"/);
 
-  const homeResponse = await worker.fetch(new Request("https://example.com/"), {
+  const listCallsBeforeRedirect = bucket.calls.list.length;
+  const rootResponse = await worker.fetch(new Request("https://example.com/"), {
+    BUCKET: bucket,
+    KEYS: "{}",
+    TOKEN: "my-token",
+  });
+  assert.equal(rootResponse.status, 302);
+  assert.equal(rootResponse.headers.get("location"), "/_files");
+  assert.equal(rootResponse.headers.get("cache-control"), "private, no-store");
+  assert.equal(rootResponse.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(rootResponse.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(rootResponse.headers.get("x-robots-tag"), "noindex, nofollow, noarchive");
+  assert.equal(rootResponse.headers.get("access-control-allow-origin"), "*");
+  assert.equal(await rootResponse.text(), "");
+  assert.equal(bucket.calls.list.length, listCallsBeforeRedirect);
+
+  const rootHeadResponse = await worker.fetch(new Request("https://example.com/?token=my-token", { method: "HEAD" }), {
+    BUCKET: bucket,
+    KEYS: "{}",
+    TOKEN: "my-token",
+  });
+  assert.equal(rootHeadResponse.status, 302);
+  assert.equal(rootHeadResponse.headers.get("location"), "/_files?token=my-token");
+  assert.equal(bucket.calls.list.length, listCallsBeforeRedirect);
+
+  const homeResponse = await worker.fetch(new Request("https://example.com/_files"), {
     BUCKET: bucket,
     KEYS: "{}",
     TOKEN: "my-token",
@@ -283,7 +313,7 @@ test("root reports deployment configuration and rejects legacy variable names", 
   const homeBody = await homeResponse.text();
   assert.match(homeBody, /<title>R2Gate<\/title>/);
   assert.match(homeBody, /<h1>Public files<\/h1>/);
-  assert.match(homeBody, /<a class="brand-lockup" href="\/" aria-label="R2Gate home">/);
+  assert.match(homeBody, /<a class="brand-lockup" href="\/_files" aria-label="R2Gate home">/);
   assert.match(homeBody, /<nav>[\s\S]*Status[\s\S]*Files[\s\S]*License[\s\S]*GitHub[\s\S]*<\/nav>/);
   assert.match(homeBody, /class="nav-item active" aria-current="page"[\s\S]*Files/);
   assert.match(homeBody, /href="\/_status" data-nav[\s\S]*Status/);
@@ -323,7 +353,7 @@ test("KEYS supports line-by-line and multi-line JSON formats", async () => {
 
   for (const vars of formats) {
     const env = { BUCKET: bucket, ...vars };
-    const statusResponse = await worker.fetch(new Request("https://example.com/"), env);
+    const statusResponse = await worker.fetch(new Request("https://example.com/_status"), env);
     assert.equal(statusResponse.status, 200);
 
     const denied = await worker.fetch(new Request("https://example.com/a.txt"), env);
@@ -771,16 +801,13 @@ test("file listing uses bounded cursor pagination and controls R2 errors", async
   await assertErrorPage(response, 400, "Bad Request");
 
   response = await worker.fetch(new Request("https://example.com/"), env);
-  assert.equal(response.status, 200);
-  let body = await response.text();
-  assert.match(body, /href="\/\?cursor=next%2Fpage%2B1" data-nav/);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("location"), "/_files");
 
   response = await worker.fetch(new Request("https://example.com/_files"), env);
   assert.equal(response.status, 200);
-  body = await response.text();
+  let body = await response.text();
   assert.match(body, /href="\/_files\?cursor=next%2Fpage%2B1" data-nav/);
-  assert.equal(bucket.calls.list.length, 2);
-  bucket.calls.list.length = 1;
 
   response = await worker.fetch(
     new Request("https://example.com/_files?cursor=next%2Fpage%2B1"),

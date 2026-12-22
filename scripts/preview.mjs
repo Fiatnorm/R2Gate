@@ -52,8 +52,8 @@ http.createServer(async (request, response) => {
     response.end("Local preview failed.");
   }
 }).listen(port, "127.0.0.1", () => {
-  console.log(`Files (Home): http://127.0.0.1:${port}/`);
-  console.log(`All files: http://127.0.0.1:${port}/?token=preview-token`);
-  console.log(`Files alias: http://127.0.0.1:${port}/_files`);
+  console.log(`Home (redirects to /_files): http://127.0.0.1:${port}/`);
+  console.log(`Public files: http://127.0.0.1:${port}/_files`);
+  console.log(`All files: http://127.0.0.1:${port}/_files?token=preview-token`);
   console.log(`Status: http://127.0.0.1:${port}/_status`);
 });
