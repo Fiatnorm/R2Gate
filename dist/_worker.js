@@ -440,7 +440,7 @@ function navigation(activePage, filesEnabled = true) {
     : `<a class="nav-item" href="${STATUS_PATH}" data-nav><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span>Status</span></a>`;
   const licenseItem = `<button class="nav-item license" type="button" popovertarget="license-dialog" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14v8l6-2 6 2v-8"/><circle cx="12" cy="9" r="8"/><circle cx="12" cy="9" r="3.5" fill="currentColor" stroke="none"/></svg><span>License</span></button>`;
   const githubItem = `<a class="nav-item github" href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h5v5"/><path d="m20 4-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg><span>GitHub</span></a>`;
-  return `<aside class="nav-rail" aria-label="Primary navigation"><nav>${filesItem}${statusItem}${licenseItem}${githubItem}</nav></aside>`;
+  return `<aside class="nav-rail" aria-label="Primary navigation"><nav>${statusItem}${filesItem}${licenseItem}${githubItem}</nav></aside>`;
 }
 
 function appPage({ activePage, content, filesEnabled = true }) {
@@ -458,7 +458,7 @@ function appPage({ activePage, content, filesEnabled = true }) {
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
-  <header class="topbar"><a class="brand-lockup" href="/" data-nav aria-label="R2Gate home">${databaseIcon()}<span>R2Gate</span></a><div class="top-actions"><button class="theme-toggle" type="button" aria-label="Switch theme" aria-pressed="false"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg></button></div></header>
+  <header class="topbar"><a class="brand-lockup" href="/" aria-label="R2Gate home">${databaseIcon()}<span>R2Gate</span></a><div class="top-actions"><button class="theme-toggle" type="button" aria-label="Switch theme" aria-pressed="false"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg></button></div></header>
   ${navigation(activePage, filesEnabled)}
   <div class="page-shell"><main class="page-content" id="main-content" tabindex="-1">${content}</main></div>
   ${licenseDialog}

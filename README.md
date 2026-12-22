@@ -1,10 +1,10 @@
-# R2Gate 2026.12.22.01
+# R2Gate v2026.12.22.01
 
 [![CI](https://github.com/Fiatnorm/R2Gate/actions/workflows/ci.yml/badge.svg)](https://github.com/Fiatnorm/R2Gate/actions/workflows/ci.yml)
 
 R2Gate 是运行在 Cloudflare Workers 或 Cloudflare Pages 上的轻量 R2 文件访问网关。它按路径提供公开或带密钥的文件直链与网页浏览，并附带一个 Python 脚本用于通过 S3 Compatible API 上传文件。
 
-> 版本号采用日期格式 `YYYY.MM.DD.NN`（同日发布按 `01`、`02` 递增）。
+> 版本号采用日期格式 `vYYYY.MM.DD.NN`（同日发布按 `01`、`02` 递增）。
 
 ## 核心特性
 

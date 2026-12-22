@@ -2,7 +2,7 @@
 
 ## 项目边界
 
-- 当前版本为 **2026.12.22.01**；版本控制统一采用日期格式 `YYYY.MM.DD.NN`（同日发布按 `01`、`02` 递增）。
+- 当前版本为 **v2026.12.22.01**；版本控制统一采用日期格式 `vYYYY.MM.DD.NN`（同日发布按 `01`、`02` 递增）。
 - 只维护 R2 文件读取鉴权与 S3 Compatible API 上传功能。
 - 不增加 JWT、登录、数据库、KV、D1、后台、Presigned URL、角色或多用户系统。
 - 不保留或跟踪 `pages-dist/`、`design-demos/`、`direction-approved.md` 与 `.vscode/`（`.vscode/` 已加入 `.gitignore` 并从 GitHub 移除）。

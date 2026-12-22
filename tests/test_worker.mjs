@@ -283,6 +283,8 @@ test("root reports deployment configuration and rejects legacy variable names", 
   const homeBody = await homeResponse.text();
   assert.match(homeBody, /<title>R2Gate<\/title>/);
   assert.match(homeBody, /<h1>Public files<\/h1>/);
+  assert.match(homeBody, /<a class="brand-lockup" href="\/" aria-label="R2Gate home">/);
+  assert.match(homeBody, /<nav>[\s\S]*Status[\s\S]*Files[\s\S]*License[\s\S]*GitHub[\s\S]*<\/nav>/);
   assert.match(homeBody, /class="nav-item active" aria-current="page"[\s\S]*Files/);
   assert.match(homeBody, /href="\/_status" data-nav[\s\S]*Status/);
 
