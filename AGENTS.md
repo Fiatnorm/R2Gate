@@ -2,29 +2,31 @@
 
 ## 项目边界
 
-- 只维护 R2 文件读取鉴权与 S3 Compatible API 上传功能。
+- 当前版本为 **v1.0.0**；只维护 R2 文件读取鉴权与 S3 Compatible API 上传功能。
 - 不增加 JWT、登录、数据库、KV、D1、后台、Presigned URL、角色或多用户系统。
-- 不保留 `pages-dist/`、历史原型目录（`design-demos/`）或 `direction-approved.md`。
+- 不保留 `pages-dist/`、历史原型目录（`design-demos/`）或 `direction-approved.md`；保留 `.vscode/` 配置。
 
 ## 运行时与配置
 
-- **`_worker.js` 是唯一的 Worker 与 Cloudflare Pages 入口**（`wrangler.toml` `main = "_worker.js"`；Pages Git 集成留空构建命令与输出目录，Direct Upload 直接上传 `_worker.js`）。
+- **`dist/_worker.js` 是唯一的 Worker 运行时源码**（`wrangler.toml` `main = "dist/_worker.js"`；Workers 控制台直接粘贴 `dist/_worker.js`；Pages Direct Upload 上传 `dist` 目录）。
+- **`functions/_middleware.js` 仅做 Cloudflare Pages 全路径转发**（直接调用 `dist/_worker.js` 且不调用 `context.next()`，确保 Git 集成留空构建命令与输出目录时不泄露仓库静态文件）。
 - R2 Binding 名称固定为 **`BUCKET`**。
-- 环境变量采用简洁主名，并向后兼容旧名（仅在主名为 `undefined` 时回退）：
-  - **`KEYS`**（兼容 `ACCESS_KEYS`）：必填普通文本变量。支持直观逐行格式（`path: secret` 或 `path = secret`，忽略空行与 `#` 注释，拒绝重复键）及单行/多行 JSON 对象。键与值均须非空（非纯空白）且不超过 `4096` 字符；公开对象直接省略，全公开用 `{}`。
-  - **`UUID`**（兼容 `BROWSE_UUID`）：必填普通文本变量，最长 `128` 字符且不含首尾空白，仅用于全部文件浏览页 Bearer 鉴权。
-  - **`TZ`**（兼容 `DISPLAY_TIME_ZONE`）：可选普通文本变量，默认 `Asia/Singapore`（表头显示 `GMT+8`），须为有效 IANA 时区。
+- 仅支持以下精简变量名（不向后兼容旧变量名）：
+  - **`KEYS`**：必填普通文本变量。支持直观逐行格式（`path: secret` 或 `path = secret`，忽略空行与 `#` 注释，拒绝重复键）及单行/多行 JSON 对象。键与值均须非空（非纯空白）且不超过 `4096` 字符；公开对象直接省略，全公开用 `{}`。
+  - **`TOKEN`**：必填普通文本变量，最长 `128` 字符且不含首尾空白，仅用于全部文件浏览页口令鉴权。
+  - **`TZ`**：可选普通文本变量，默认 `Asia/Singapore`（表头显示 `GMT+8`），须为有效 IANA 时区。
 - 根路径 `/` 须一次收集并展示全部配置问题，全部有效时返回英文 `R2Gate is running successfully.`。
 
 ## 路由与安全约定
 
 - 保留 `/<Object Key>?key=<访问密钥>` 直链与 `/_files?object=<Object Key>&key=<访问密钥>` 查询页链接，首个查询分隔符固定为 `?`。
-- `/_files` 只列出公开对象；`/_files?uuid=<UUID>` 验证 `UUID` 后列出全部对象，后续页使用 `UUID` 签发的 cursor 专用 HMAC-SHA-256 令牌（复用同一 `CryptoKey`），不得在分页链接中重复 `UUID`。
+- `/_files` 只列出公开对象；`/_files?token=<TOKEN>` 验证 `TOKEN` 后列出全部对象，后续页使用 `TOKEN` 签发的 cursor 专用 HMAC-SHA-256 签名参数 `sig`（复用同一 `CryptoKey`），不得在分页链接中重复 `TOKEN`。
+- `/_files?object=...` 拒绝携带 `token`、`cursor`、`sig` 参数。
 - 直链路径按标准百分号编码解码，失败、为空或超过 `4096` 字符返回 `400` 且不得读取 R2。
 - 携带且仅携带一个 `download=1` 时返回 `Content-Disposition: attachment`（RFC 5987 转义）；重复或其他值返回 `400` 且不得读取 R2。
-- 受保护对象必须且只能携带一个 `key` 参数；密钥与 `UUID` / 分页令牌均使用定长 SHA-256 摘要 + 常数时间比较，失败不得读取 R2。
+- 受保护对象必须且只能携带一个 `key` 参数；密钥、`TOKEN` 与分页签名 `sig` 均使用定长 SHA-256 摘要 + 常数时间比较，失败不得读取 R2。
 - 所有响应返回 `Access-Control-Allow-Origin: *`、`Access-Control-Allow-Methods: GET, HEAD, OPTIONS` 和 `Access-Control-Max-Age: 86400`；`OPTIONS` 返回 `204` 且不读取 R2。
-- 对象响应统一返回 `X-Content-Type-Options: nosniff`，并在元数据存在时补充 `Content-Length` 与 `Last-Modified`；受保护响应额外返回 `private, no-store` 与 `no-referrer`。
+- 对象响应统一返回 `X-Content-Type-Options: nosniff`，并在元数据存在时补充 `ETag`、`Content-Length` 与 `Last-Modified`；受保护响应额外返回 `private, no-store` 与 `no-referrer`。
 - `/_files` 单次 `BUCKET.list({ limit: 200, include: ["httpMetadata"] })` 不做 N+1 读取；`truncated=true` 时须校验非空、合规且不同于当页的 `cursor`，否则返回 `500`。
 - 全部 HTML 响应启用 `no-referrer`、`nosniff`、`DENY` 与严格 CSP；内联脚本 `APP_SCRIPT` 仅通过固定 SHA-256 哈希授权，修改脚本须同步更新哈希。
 - UI 规范详见 [WEB_UI_DESIGN.md](WEB_UI_DESIGN.md)；源码与文档通过 `.gitattributes` 统一为 LF，防止 Windows 检出破坏 CSP 哈希与内置 `LICENSE` 匹配。
@@ -44,7 +46,7 @@
 
 ## 验证
 
-- JavaScript：`node --check _worker.js`
+- JavaScript：`node --check dist/_worker.js` 与 `node --check functions/_middleware.js`
 - Worker 测试：`node --test tests/test_worker.mjs`
 - Python：`.venv\Scripts\python.exe -m pip check`
 - Python 测试：`.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v`

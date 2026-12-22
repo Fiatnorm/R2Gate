@@ -438,10 +438,6 @@ async function cursorAccessToken(hmacKey, cursor) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function getEnvVar(env, primary, legacy) {
-  return env?.[primary] !== undefined ? env[primary] : env?.[legacy];
-}
-
 // Accepts either JSON (single-line or multi-line) or plain "path: secret" / "path = secret" lines.
 function parseAccessKeys(raw) {
   const trimmed = raw.trim();
@@ -589,7 +585,7 @@ function formatContentType(object) {
     : "application/octet-stream";
 }
 
-function filesPage({ objects, accessKeys, showAll, nextCursor, nextToken, timeZone, uploadedFormatter }) {
+function filesPage({ objects, accessKeys, showAll, nextCursor, nextSig, timeZone, uploadedFormatter }) {
   const timeZoneLabel = timeZone === DEFAULT_TIME_ZONE
     ? "GMT+8"
     : timeZone;
@@ -616,7 +612,7 @@ function filesPage({ objects, accessKeys, showAll, nextCursor, nextToken, timeZo
   if (nextCursor) {
     const params = new URLSearchParams();
     params.set("cursor", nextCursor);
-    if (showAll) params.set("token", nextToken);
+    if (showAll) params.set("sig", nextSig);
     nextLink = `<div class="pagination"><a class="next-button" href="${escapeHtml(`${FILES_PATH}?${params}`)}" rel="noreferrer">Next page <span aria-hidden="true">→</span></a></div>`;
   }
 
@@ -694,7 +690,7 @@ export default {
       configurationIssues.push("R2 bucket binding is not configured");
     }
 
-    const rawKeys = getEnvVar(env, "KEYS", "ACCESS_KEYS");
+    const rawKeys = env?.KEYS;
     let accessKeys;
     if (typeof rawKeys !== "string" || !rawKeys.trim()) {
       configurationIssues.push("KEYS variable is not configured");
@@ -706,14 +702,14 @@ export default {
       }
     }
 
-    const browseUuid = getEnvVar(env, "UUID", "BROWSE_UUID");
-    if (typeof browseUuid !== "string" || !browseUuid.trim()) {
-      configurationIssues.push("UUID variable is not configured");
-    } else if (browseUuid.length > MAX_TOKEN_LENGTH || browseUuid !== browseUuid.trim()) {
-      configurationIssues.push("Invalid UUID configuration");
+    const browseToken = env?.TOKEN;
+    if (typeof browseToken !== "string" || !browseToken.trim()) {
+      configurationIssues.push("TOKEN variable is not configured");
+    } else if (browseToken.length > MAX_TOKEN_LENGTH || browseToken !== browseToken.trim()) {
+      configurationIssues.push("Invalid TOKEN configuration");
     }
 
-    const rawTimeZone = getEnvVar(env, "TZ", "DISPLAY_TIME_ZONE");
+    const rawTimeZone = env?.TZ;
     let timeZone = DEFAULT_TIME_ZONE;
     if (rawTimeZone !== undefined && rawTimeZone !== null) {
       if (typeof rawTimeZone !== "string" || !rawTimeZone.trim()) {
@@ -743,33 +739,33 @@ export default {
       if (url.searchParams.has("download")) {
         return errorResponse(400, "Bad Request", isHead);
       }
-      const uuidValues = url.searchParams.getAll("uuid");
       const tokenValues = url.searchParams.getAll("token");
+      const sigValues = url.searchParams.getAll("sig");
       const cursorValues = url.searchParams.getAll("cursor");
       if (
         cursorValues.length > 1 ||
-        tokenValues.length > 1 ||
+        sigValues.length > 1 ||
         (cursorValues.length === 1 && cursorValues[0].length > MAX_QUERY_VALUE_LENGTH) ||
-        (tokenValues.length === 1 && tokenValues[0].length > MAX_TOKEN_LENGTH)
+        (sigValues.length === 1 && sigValues[0].length > MAX_TOKEN_LENGTH)
       ) {
         return errorResponse(400, "Bad Request", isHead);
       }
 
-      const showAll = uuidValues.length > 0 || tokenValues.length > 0;
+      const showAll = tokenValues.length > 0 || sigValues.length > 0;
       let cursorKey = null;
       if (showAll) {
         let authorized = false;
-        if (uuidValues.length === 1 && tokenValues.length === 0) {
-          authorized = await timingSafeEqual(uuidValues[0], browseUuid);
+        if (tokenValues.length === 1 && sigValues.length === 0) {
+          authorized = await timingSafeEqual(tokenValues[0], browseToken);
         } else if (
-          uuidValues.length === 0 &&
-          tokenValues.length === 1 &&
+          tokenValues.length === 0 &&
+          sigValues.length === 1 &&
           cursorValues.length === 1 &&
           cursorValues[0]
         ) {
-          cursorKey = await importCursorKey(browseUuid);
-          const expectedToken = await cursorAccessToken(cursorKey, cursorValues[0]);
-          authorized = await timingSafeEqual(tokenValues[0], expectedToken);
+          cursorKey = await importCursorKey(browseToken);
+          const expectedSig = await cursorAccessToken(cursorKey, cursorValues[0]);
+          authorized = await timingSafeEqual(sigValues[0], expectedSig);
         }
         if (!authorized) {
           return errorResponse(403, "Forbidden", isHead);
@@ -809,17 +805,17 @@ export default {
           throw new Error("Invalid R2 pagination cursor");
         }
         const nextCursor = result.truncated ? result.cursor : "";
-        let nextToken = "";
+        let nextSig = "";
         if (nextCursor && showAll) {
-          cursorKey ||= await importCursorKey(browseUuid);
-          nextToken = await cursorAccessToken(cursorKey, nextCursor);
+          cursorKey ||= await importCursorKey(browseToken);
+          nextSig = await cursorAccessToken(cursorKey, nextCursor);
         }
         const body = filesPage({
           objects,
           accessKeys,
           showAll,
           nextCursor,
-          nextToken,
+          nextSig,
           timeZone,
           uploadedFormatter,
         });
@@ -838,9 +834,9 @@ export default {
       (objectValues.length === 1 && (
         !objectValues[0] ||
         objectValues[0].length > MAX_QUERY_VALUE_LENGTH ||
-        url.searchParams.has("uuid") ||
+        url.searchParams.has("token") ||
         url.searchParams.has("cursor") ||
-        url.searchParams.has("token")
+        url.searchParams.has("sig")
       ))
     ) {
       return errorResponse(400, "Bad Request", isHead);
@@ -890,7 +886,9 @@ export default {
 
       const headers = new Headers(CORS_HEADERS);
       object.writeHttpMetadata(headers);
-      headers.set("etag", object.httpEtag);
+      if (object.httpEtag) {
+        headers.set("etag", object.httpEtag);
+      }
       headers.set("x-content-type-options", "nosniff");
       if (Number.isFinite(object.size) && object.size >= 0) {
         headers.set("content-length", String(object.size));

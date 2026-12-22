@@ -1,12 +1,12 @@
 # R2Gate · 网页端设计规范
 
-本文档记录 **R2Gate** 网页端（`/` Status 与 `/_files` Files）的视觉风格、排版布局、色彩语义、交互动效与响应式适配约定。
+本文档记录 **R2Gate v1.0.0** 网页端（`/` Status 与 `/_files` Files）的视觉风格、排版布局、色彩语义、交互动效与响应式适配约定。
 
 ## 设计理念
 
 - **面向最终用户，克制直观**：只展示运行状态与文件浏览所需信息，不引入上传、删除、登录、统计或后台管理入口。
 - **双页独立，视觉统一**：Status 与 Files 为两个独立路由页面，共用 `1120px` 最大内容宽度、顶栏、导航栏、橙色数据库图标、浅暗双主题与内置 MIT License 弹窗。
-- **零外部依赖**：HTML、CSS、SVG 与轻量 UI 脚本全部内嵌于 [_worker.js](_worker.js)，不请求外部字体、图片或 CDN 脚本。
+- **零外部依赖**：HTML、CSS、SVG 与轻量 UI 脚本全部内嵌于 [dist/_worker.js](dist/_worker.js)，不请求外部字体、图片或 CDN 脚本。
 
 ## 色彩与状态语义
 
@@ -38,11 +38,11 @@
 ### 2. Files（`/_files`）
 
 - 顶部标题为 `Public files` 或 `All files`，右侧标签分别为绿色 `Public Access` 或黄色 `Protected Access`（与列表中 `Public` / `Protected` 徽标共用主题变量）。
-- 授权查看全部文件时，列表上方显示黄色安全提示 `Protected links contain an access key.`，页面正文绝不显示 `UUID` 或明文密钥列表。
+- 授权查看全部文件时，列表上方显示黄色安全提示 `Protected links contain an access key.`，页面正文绝不显示 `TOKEN` 或明文密钥列表。
 - **桌面端表格列顺序**：图标 | `Object key` | `Access` | `Type` | `Size` | `Uploaded (GMT+8)` | `Copy` | `Open` | `Download`。
   - 自定义 `TZ` 时表头显示对应 IANA 时区名。
   - 文件名区域仅用于展示信息，操作入口统一放在 `Copy` / `Open` / `Download` 按钮。
-- **Copy 行为**：复制对应 `Open` 的完整绝对链接（受保护对象保留 `key`，不包含 `uuid` 或 `download=1`）。安全上下文优先使用 Clipboard API，不支持时回退至只读临时文本框；无论成功或失败均在底部 Toast 提示。
+- **Copy 行为**：复制对应 `Open` 的完整绝对链接（受保护对象保留 `key`，不包含 `token`、`sig` 或 `download=1`）。安全上下文优先使用 Clipboard API，不支持时回退至只读临时文本框；无论成功或失败均在底部 Toast 提示。
 - **分页**：每页最多 200 项，仅当存在下一页时显示右下角（移动端全宽）`Next page →` 按钮。
 
 ### 3. License 弹窗

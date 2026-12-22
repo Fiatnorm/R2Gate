@@ -1,6 +1,6 @@
 // Local preview with synthetic R2 data; no Cloudflare credentials or writes.
 import http from "node:http";
-import worker from "../_worker.js";
+import worker from "../dist/_worker.js";
 
 const port = 8799;
 const objects = [
@@ -31,7 +31,7 @@ const findObject = (key) => {
 
 const env = {
   KEYS: "# Local preview keys\nprivate.txt: preview-key&value",
-  UUID: "preview-browse",
+  TOKEN: "preview-token",
   BUCKET: {
     list: async () => ({ objects, truncated: false }),
     get: async (key) => findObject(key),
@@ -54,5 +54,5 @@ http.createServer(async (request, response) => {
 }).listen(port, "127.0.0.1", () => {
   console.log(`Status: http://127.0.0.1:${port}/`);
   console.log(`Public files: http://127.0.0.1:${port}/_files`);
-  console.log(`All files: http://127.0.0.1:${port}/_files?uuid=preview-browse`);
+  console.log(`All files: http://127.0.0.1:${port}/_files?token=preview-token`);
 });
