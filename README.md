@@ -1,15 +1,17 @@
-# R2Gate v1.0.0
+# R2Gate 2026.12.22.01
 
 [![CI](https://github.com/Fiatnorm/R2Gate/actions/workflows/ci.yml/badge.svg)](https://github.com/Fiatnorm/R2Gate/actions/workflows/ci.yml)
 
-R2Gate 是运行在 Cloudflare Workers 或 Cloudflare Pages 上的精简 R2 文件网关。它负责按路径提供公开或带密钥的文件访问与网页浏览，并附带一个 Python 脚本用于通过 S3 API 上传文件。
+R2Gate 是运行在 Cloudflare Workers 或 Cloudflare Pages 上的轻量 R2 文件访问网关。它按路径提供公开或带密钥的文件直链与网页浏览，并附带一个 Python 脚本用于通过 S3 Compatible API 上传文件。
 
-## 支持范围
+> 版本号采用日期格式 `YYYY.MM.DD.NN`（同日发布按 `01`、`02` 递增）。
 
-- **平台**：Cloudflare Workers（控制台粘贴 / Wrangler CLI）与 Cloudflare Pages，统一使用单个 `dist/_worker.js` 文件。
-- **访问**：公开直链、受保护密钥直链、强制下载与跨域读取（CORS）。
-- **浏览**：独立 Status 状态页与 Files 文件页，支持浅暗双主题、分页浏览、一键复制链接与移动端紧凑卡片。
-- **上传**：本地 Python 脚本通过 R2 S3 Compatible API 创建或覆盖对象。
+## 核心特性
+
+- **双平台单文件**：Cloudflare Workers（控制台粘贴 / Wrangler CLI）与 Cloudflare Pages 共用单个 [dist/_worker.js](dist/_worker.js)。
+- **文件访问鉴权**：公开直链、受保护密钥直链、强制下载（`download=1`）与全局跨域读取（CORS）。
+- **轻量无刷新浏览**：首页 `/` 默认打开 Files 文件页，`/_status` 显示服务状态，浏览器标题栏统一为 `R2Gate`；页面切换与分页采用无刷新 SPA 导航，支持浅暗双主题、一键复制链接与移动端正圆形纯图标操作按钮。
+- **S3 兼容上传**：本地 Python 脚本通过 R2 S3 Compatible API 创建或覆盖对象，自动识别常见 MIME 类型。
 
 ## 快速部署
 
@@ -19,9 +21,9 @@ R2Gate 是运行在 Cloudflare Workers 或 Cloudflare Pages 上的精简 R2 文�
 2. 进入 **Settings → Bindings**，添加 R2 Bucket，变量名固定填写 **`BUCKET`**。
 3. 进入 **Settings → Variables and Secrets**，添加以下文本变量：
    - **`KEYS`**（必填）：受保护文件的访问密钥配置。
-   - **`TOKEN`**（必填）：查看全部文件的浏览口令（可自定义，便于记忆）。
+   - **`TOKEN`**（必填）：查看全部文件的浏览口令（最长 128 字符，不含首尾空格）。
    - **`TZ`**（选填）：显示时间的 IANA 时区，默认 `Asia/Singapore`（`GMT+8`）。
-4. 重新部署后访问 Worker 地址，看到 `R2Gate is running successfully.` 即表示就绪。
+4. 重新部署后访问 Worker 地址即可进入文件列表首页；访问 `/_status` 显示 `R2Gate is running successfully.` 即表示配置就绪。
 
 ### 方式二：Cloudflare Workers（Wrangler CLI）
 
@@ -33,7 +35,7 @@ npx wrangler deploy
 
 ### 方式三：Cloudflare Pages
 
-- **Git 集成**：Framework preset 选择 `None`，构建命令与输出目录留空（内置 `functions/_middleware.js` 会自动接管所有请求并转发至 `dist/_worker.js`）。
+- **Git 集成**：Framework preset 选择 `None`，构建命令与输出目录留空（内置 [functions/_middleware.js](functions/_middleware.js) 会接管所有请求并转发至 `dist/_worker.js`，不泄露仓库文件）。
 - **Direct Upload**：直接上传 `dist` 目录或其 ZIP。
 
 部署后在 Production（及所需 Preview）环境中添加与 Worker 相同的 `BUCKET`、`KEYS`、`TOKEN` 和选填 `TZ`，重新部署即可。
@@ -43,13 +45,13 @@ npx wrangler deploy
 | 名称 | 类型 | 必填 | 说明 |
 | --- | --- | :---: | --- |
 | `BUCKET` | R2 Binding | 是 | 绑定的私有 R2 存储桶，名称固定为 `BUCKET` |
-| `KEYS` | 文本变量 | 是 | 受保护文件与访问密钥的对应关系；全公开时填 `{}` |
+| `KEYS` | 文本变量 | 是 | 受保护文件与访问密钥映射；全公开时填 `{}` |
 | `TOKEN` | 文本变量 | 是 | 查看全部文件的自定义口令（最长 128 字符，不含首尾空格） |
 | `TZ` | 文本变量 | 否 | IANA 时区名称，默认 `Asia/Singapore`（页面显示 `GMT+8`） |
 
 ### `KEYS` 写法（任选一种）
 
-推荐最直观的**每行一条**格式（支持 `#` 注释与空行，分隔符可用 `:` 或 `=`）：
+推荐直观的**逐行格式**（支持 `#` 注释与空行，分隔符可用 `:` 或 `=`，不允许重复键）：
 
 ```text
 # 公开文件不需要写在这里
@@ -82,26 +84,31 @@ https://example.com/files/private.txt?key=file-key
 https://example.com/files/public.txt?download=1
 https://example.com/files/private.txt?key=file-key&download=1
 
-# 特殊字符文件建议使用查询页链接
+# 含特殊字符的文件名建议使用查询页链接
 https://example.com/_files?object=files/private.txt&key=file-key
 ```
 
 - 未写入 `KEYS` 的文件均可公开读取；受保护文件必须提供唯一且匹配的 `key`。
-- 响应自动附带 `Access-Control-Allow-Origin: *`，可供任意来源的浏览器脚本读取。
+- 所有响应附带 `Access-Control-Allow-Origin: *`，可供任意来源的浏览器脚本读取。
 
-### 网页浏览
+### 网页浏览与状态检查
 
 ```text
-# 仅公开文件
-https://example.com/_files
+# 首页（公开文件列表）
+https://example.com/
 
-# 全部文件（含受保护文件）
-https://example.com/_files?token=your-token
+# 全部文件（含受保护文件；也支持 /_files?token=your-token）
+https://example.com/?token=your-token
+
+# 服务状态页
+https://example.com/_status
 ```
 
-- 点击右侧/底部操作按钮即可 **Copy**（复制打开链接）、**Open**（浏览器打开）或 **Download**（触发下载）。
-- 受保护文件的访问链接包含对应 `key`，请勿随意转发；`TOKEN` 不会显示在页面中，翻页时也不会重复出现在地址栏。
-- 点击右上角月亮/太阳按钮可切换浅色与深色主题（首次跟随系统，手动选择保存在浏览器本地）。
+- 点击操作按钮即可 **Copy**（复制打开链接）、**Open**（浏览器打开）或 **Download**（触发下载）。
+- 桌面端完整显示 `application/octet-stream` 等常见 MIME 类型；超长类型自动保留更具辨识度的子类型后缀（悬停可查看完整值）。
+- 移动端与平板端操作按钮以正圆形纯图标显示，紧凑清晰且无横向溢出。
+- `TOKEN` 不会显示在页面中，翻页时通过 HMAC-SHA-256 签名参数 `sig` 维持授权，不在地址栏重复 `TOKEN`。
+- 点击右上角按钮可切换浅色与深色主题（首次跟随系统，手动选择保存在浏览器本地）。
 
 ## 上传文件
 
@@ -125,7 +132,7 @@ https://example.com/_files?token=your-token
 ## 安全提示
 
 - 保持 R2 存储桶为私有状态，避免通过 `r2.dev` 或自定义域名绕过 R2Gate。
-- 不要提交 `config.json`、`.env*`、`.dev.vars*` 或任何真实密钥。
+- 不要提交 `config.json`、`.env*`、`.dev.vars*`、`.vscode/` 或任何真实密钥。
 - `KEYS` 与 `TOKEN` 会出现在访问链接和浏览器历史中，请避免过于简单的口令，也不要复用重要密码。
 - 修改 `TOKEN` 不会使已发出的单文件链接失效；如需撤销单文件链接，请修改 `KEYS` 中对应密钥。
 
@@ -146,7 +153,7 @@ https://example.com/_files?token=your-token
 
 ## 问题反馈
 
-遇到配置问题时，先访问根路径 `/` 查看页面列出的具体提示。提交反馈前请务必移除真实 `TOKEN`、访问密钥与 S3 凭据：[GitHub Issues](https://github.com/Fiatnorm/R2Gate/issues)
+遇到配置问题时，访问首页 `/` 或 `/_status` 查看页面列出的具体提示。提交反馈前请移除真实 `TOKEN`、访问密钥与 S3 凭据：[GitHub Issues](https://github.com/Fiatnorm/R2Gate/issues)
 
 ## 许可证
 

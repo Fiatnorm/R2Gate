@@ -6,8 +6,8 @@ const port = 8799;
 const objects = [
   { key: "argo-singbox.sh.sha256", size: 82, type: "application/octet-stream" },
   { key: "argo-singbox.sh", size: 261327, type: "text/x-sh" },
-  { key: "reports/报告 <Q>& ?.pdf", size: 2457600, type: "application/pdf" },
-  { key: "releases/r2gate-desktop-preview-2026.10.11.zip", size: 18245248, type: "application/zip" },
+  { key: "reports/报告 <Q>& ?.docx", size: 2457600, type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  { key: "releases/r2gate-desktop-preview-2026.12.22.zip", size: 18245248, type: "application/zip" },
   { key: "private.txt", size: 4096, type: "text/plain" },
 ].map(({ key, size, type }) => ({
   key,
@@ -52,7 +52,8 @@ http.createServer(async (request, response) => {
     response.end("Local preview failed.");
   }
 }).listen(port, "127.0.0.1", () => {
-  console.log(`Status: http://127.0.0.1:${port}/`);
-  console.log(`Public files: http://127.0.0.1:${port}/_files`);
-  console.log(`All files: http://127.0.0.1:${port}/_files?token=preview-token`);
+  console.log(`Files (Home): http://127.0.0.1:${port}/`);
+  console.log(`All files: http://127.0.0.1:${port}/?token=preview-token`);
+  console.log(`Files alias: http://127.0.0.1:${port}/_files`);
+  console.log(`Status: http://127.0.0.1:${port}/_status`);
 });

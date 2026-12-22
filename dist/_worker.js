@@ -22,6 +22,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 const FILES_PATH = "/_files";
+const STATUS_PATH = "/_status";
 const FILES_PER_PAGE = 200;
 const MAX_QUERY_VALUE_LENGTH = 4096;
 const MAX_TOKEN_LENGTH = 128;
@@ -74,46 +75,116 @@ const APP_SCRIPT = `(() => {
   };
   apply(saved || (preference.matches ? 'dark' : 'light'));
   preference.addEventListener('change', () => { if (!saved) apply(preference.matches ? 'dark' : 'light'); });
-  document.addEventListener('DOMContentLoaded', () => {
-    apply(root.dataset.theme);
-    document.querySelector('.theme-toggle').addEventListener('click', () => {
+
+  let feedbackTimer;
+  const showFeedback = (message) => {
+    const feedback = document.querySelector('.copy-feedback');
+    if (!feedback) return;
+    clearTimeout(feedbackTimer);
+    feedback.textContent = message;
+    feedback.hidden = false;
+    feedbackTimer = setTimeout(() => { feedback.hidden = true; }, 3500);
+  };
+
+  let navController = null;
+  const navigate = async (href, push) => {
+    let target;
+    try { target = new URL(href, location.href); } catch { return; }
+    if (target.origin !== location.origin) return;
+    if (push && target.pathname === location.pathname && target.search === location.search) return;
+    const main = document.getElementById('main-content');
+    const nav = document.querySelector('.nav-rail nav');
+    if (!main || !nav) {
+      location.assign(target.href);
+      return;
+    }
+    if (navController) navController.abort();
+    navController = new AbortController();
+    const { signal } = navController;
+    main.setAttribute('aria-busy', 'true');
+    try {
+      const response = await fetch(target.href, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal,
+      });
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('text/html')) {
+        location.assign(target.href);
+        return;
+      }
+      const nextDoc = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const nextMain = nextDoc.getElementById('main-content');
+      const nextNav = nextDoc.querySelector('.nav-rail nav');
+      if (!nextMain || !nextNav) {
+        location.assign(target.href);
+        return;
+      }
+      const focusWasInMain = main.contains(document.activeElement) || nav.contains(document.activeElement);
+      main.innerHTML = nextMain.innerHTML;
+      nav.innerHTML = nextNav.innerHTML;
+      document.title = 'R2Gate';
+      if (push) history.pushState(null, '', target.pathname + target.search);
+      window.scrollTo(0, 0);
+      if (focusWasInMain) main.focus({ preventScroll: true });
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      location.assign(target.href);
+    } finally {
+      if (navController && navController.signal === signal) {
+        navController = null;
+        main.removeAttribute('aria-busy');
+      }
+    }
+  };
+
+  window.addEventListener('popstate', () => { navigate(location.href, false); });
+  document.addEventListener('DOMContentLoaded', () => { apply(root.dataset.theme); });
+  document.addEventListener('click', async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const toggle = target.closest('.theme-toggle');
+    if (toggle) {
       saved = root.dataset.theme === 'dark' ? 'light' : 'dark';
       apply(saved);
       try { localStorage.setItem('r2gate-theme', saved); } catch {}
-    });
-    const feedback = document.querySelector('.copy-feedback');
-    let timer;
-    document.querySelectorAll('.copy-button').forEach((button) => {
-      button.addEventListener('click', async () => {
-        button.disabled = true;
-        const link = new URL(button.dataset.copyHref, location.origin).href;
-        let copied = false;
-        try {
-          if (navigator.clipboard && window.isSecureContext) {
-            await navigator.clipboard.writeText(link);
-            copied = true;
-          } else {
-            const field = document.createElement('textarea');
-            field.value = link;
-            field.readOnly = true;
-            field.className = 'clipboard-field';
-            document.body.append(field);
-            try { field.select(); copied = document.execCommand('copy'); } finally { field.remove(); button.focus(); }
-          }
-        } catch {}
-        clearTimeout(timer);
-        feedback.textContent = copied ? 'Link copied.' : 'Could not copy link. Please try again.';
-        feedback.hidden = false;
-        timer = setTimeout(() => { feedback.hidden = true; }, 3500);
-        button.disabled = false;
-      });
-    });
+      return;
+    }
+
+    const copyButton = target.closest('.copy-button');
+    if (copyButton) {
+      copyButton.disabled = true;
+      const link = new URL(copyButton.dataset.copyHref, location.origin).href;
+      let copied = false;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(link);
+          copied = true;
+        } else {
+          const field = document.createElement('textarea');
+          field.value = link;
+          field.readOnly = true;
+          field.className = 'clipboard-field';
+          document.body.append(field);
+          try { field.select(); copied = document.execCommand('copy'); } finally { field.remove(); copyButton.focus(); }
+        }
+      } catch {}
+      showFeedback(copied ? 'Link copied.' : 'Could not copy link. Please try again.');
+      copyButton.disabled = false;
+      return;
+    }
+
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const navLink = target.closest('a[data-nav]');
+    if (!navLink || navLink.hasAttribute('target') || navLink.hasAttribute('download')) return;
+    event.preventDefault();
+    navigate(navLink.href, true);
   });
 })();`;
 
 const PAGE_HEADERS = {
   ...CORS_HEADERS,
-  "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-xpep7mT9nhqGpOvgl1qzPZHkTmmtiskMAIlwbg4hbyI='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-oTux9L3ZUjqV/Z9qfkGHWz7Szyw1zpXm2qcS0aU+66g='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "content-type": "text/html; charset=utf-8",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
@@ -212,8 +283,10 @@ const APP_STYLES = `
     .license-copy { max-height: calc(min(640px, 100dvh - 96px) - 81px); margin: 0; padding: 24px 28px 28px; overflow: auto; color: var(--on-surface-variant); font: 450 13px/1.65 ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
     .license-copy::first-line { color: var(--success); }
     .page-shell { min-height: 100vh; margin-left: 88px; padding-top: 72px; }
-    .page-content { width: min(1120px, calc(100% - 48px)); margin: 0 auto; padding: 48px 0 64px; }
-    .files-view, .status-view { width: min(1120px, 100%); margin: 0 auto; }
+    .page-content { width: min(1200px, calc(100% - 48px)); margin: 0 auto; padding: 48px 0 64px; transition: opacity 120ms ease; }
+    .page-content:focus { outline: none; }
+    .page-content[aria-busy="true"] { opacity: .68; }
+    .files-view, .status-view { width: min(1200px, 100%); margin: 0 auto; }
     .page-header { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 24px; }
     .eyebrow { margin: 0 0 8px; color: var(--primary); font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
     h1 { margin: 0; font-size: clamp(38px, 5vw, 58px); font-weight: 520; letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
@@ -236,9 +309,9 @@ const APP_STYLES = `
     .security-note { display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0 0 20px; padding: 12px 16px; border-radius: 16px; background: var(--warning-container); color: var(--on-warning-container); font-size: 14px; font-weight: 650; }
     .security-note svg { width: 21px; height: 21px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
     .file-list { overflow: hidden; border: 1px solid var(--outline-variant); border-radius: 24px; background: var(--surface-container-low); }
-    .file-list-head, .file-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px 88px 116px; align-items: center; column-gap: 16px; }
+    .file-list-head, .file-row { display: grid; grid-template-columns: minmax(0, 1fr) 84px 84px 112px; align-items: center; column-gap: 12px; }
     .file-list-head { min-height: 44px; padding: 0 16px; border-bottom: 1px solid var(--outline-variant); background: var(--surface-container-high); color: var(--primary); font-size: 13px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-    .file-list-head-main, .file-main { display: grid; grid-template-columns: 34px minmax(160px, 1fr) 80px 120px 64px 164px; align-items: center; column-gap: 16px; min-width: 0; }
+    .file-list-head-main, .file-main { display: grid; grid-template-columns: 34px minmax(160px, 1fr) 80px 180px 72px 160px; align-items: center; column-gap: 12px; min-width: 0; }
     .file-list-head-main > span:nth-child(n+3), .file-list-head > span:not(.file-list-head-main) { justify-self: center; text-align: center; }
     .file-list ul { margin: 0; padding: 0; list-style: none; }
     .file-list li + li { border-top: 1px solid var(--outline-variant); }
@@ -253,8 +326,9 @@ const APP_STYLES = `
     .access-badge { display: inline-flex; align-items: center; justify-content: center; justify-self: center; min-height: 30px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 750; }
     .scope-chip.public, .access-badge.public { background: var(--success-container); color: var(--on-success-container); }
     .scope-chip.protected, .access-badge.protected { background: var(--warning-container); color: var(--on-warning-container); }
-    .type-cell { max-width: 100%; overflow: hidden; color: var(--on-surface-variant); font-size: 13px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
-    .size-cell, .date-cell { justify-self: center; color: var(--on-surface-variant); font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
+    .type-cell { max-width: 100%; overflow: hidden; direction: rtl; color: var(--on-surface-variant); font-size: 13px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+    .type-cell bdi { direction: ltr; unicode-bidi: isolate; }
+    .size-cell, .date-cell { justify-self: center; color: var(--on-surface-variant); font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
     .open-button, .download-button, .copy-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 44px; min-height: 44px; padding: 0 14px; border: 0; font-family: inherit; cursor: pointer; border-radius: 999px; background: var(--primary-container); color: var(--on-primary-container); text-decoration: none; font-size: 12px; font-weight: 760; transition: box-shadow 160ms ease, filter 160ms ease, transform 160ms ease; }
     .open-button svg, .download-button svg, .copy-button svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
     .open-button:hover, .download-button:hover, .copy-button:hover { box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 24%, transparent); background: color-mix(in srgb, var(--primary-container) 88%, var(--primary)); transform: translateY(-1px); }
@@ -286,7 +360,7 @@ const APP_STYLES = `
       .copy-button { grid-column: 3; }
       .open-button { grid-column: 4; }
       .download-button { grid-column: 5; }
-      .open-button, .download-button, .copy-button { width: 44px; height: 44px; padding: 0; }
+      .open-button, .download-button, .copy-button { position: relative; width: 44px; min-width: 44px; height: 44px; min-height: 44px; aspect-ratio: 1; padding: 0; gap: 0; border-radius: 50%; flex: 0 0 auto; }
       .open-label, .download-label, .copy-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     }
     @media (max-width: 760px) {
@@ -326,7 +400,7 @@ const APP_STYLES = `
       .copy-button { grid-column: 2; grid-row: 2; }
       .open-button { grid-column: 3; grid-row: 2; }
       .download-button { grid-column: 4; grid-row: 2; }
-      .open-button, .download-button, .copy-button { width: 40px; min-width: 40px; height: 40px; min-height: 40px; align-self: center; justify-self: center; }
+      .open-button, .download-button, .copy-button { width: 40px; min-width: 40px; height: 40px; min-height: 40px; aspect-ratio: 1; padding: 0; gap: 0; border-radius: 50%; align-self: center; justify-self: center; }
       .open-button svg, .download-button svg, .copy-button svg { width: 17px; height: 17px; }
       .copy-feedback { bottom: calc(76px + env(safe-area-inset-bottom)); }
       .pagination { margin-top: 14px; }
@@ -356,20 +430,20 @@ function databaseIcon() {
 }
 
 function navigation(activePage, filesEnabled = true) {
-  const statusItem = activePage === "status"
-    ? `<span class="nav-item active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span>Status</span></span>`
-    : `<a class="nav-item" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span>Status</span></a>`;
   const filesItem = !filesEnabled
     ? `<span class="nav-item disabled" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h6l1.7 2H20v8.8A1.7 1.7 0 0 1 18.3 20H5.7A1.7 1.7 0 0 1 4 18.3Z"/><path d="M4 10h16"/></svg><span>Files</span></span>`
     : activePage === "files"
     ? `<span class="nav-item active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h6l1.7 2H20v8.8A1.7 1.7 0 0 1 18.3 20H5.7A1.7 1.7 0 0 1 4 18.3Z"/><path d="M4 10h16"/></svg><span>Files</span></span>`
-    : `<a class="nav-item" href="${FILES_PATH}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h6l1.7 2H20v8.8A1.7 1.7 0 0 1 18.3 20H5.7A1.7 1.7 0 0 1 4 18.3Z"/><path d="M4 10h16"/></svg><span>Files</span></a>`;
+    : `<a class="nav-item" href="/" data-nav><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h6l1.7 2H20v8.8A1.7 1.7 0 0 1 18.3 20H5.7A1.7 1.7 0 0 1 4 18.3Z"/><path d="M4 10h16"/></svg><span>Files</span></a>`;
+  const statusItem = activePage === "status"
+    ? `<span class="nav-item active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span>Status</span></span>`
+    : `<a class="nav-item" href="${STATUS_PATH}" data-nav><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span>Status</span></a>`;
   const licenseItem = `<button class="nav-item license" type="button" popovertarget="license-dialog" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14v8l6-2 6 2v-8"/><circle cx="12" cy="9" r="8"/><circle cx="12" cy="9" r="3.5" fill="currentColor" stroke="none"/></svg><span>License</span></button>`;
   const githubItem = `<a class="nav-item github" href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h5v5"/><path d="m20 4-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg><span>GitHub</span></a>`;
-  return `<aside class="nav-rail" aria-label="Primary navigation"><nav>${statusItem}${filesItem}${licenseItem}${githubItem}</nav></aside>`;
+  return `<aside class="nav-rail" aria-label="Primary navigation"><nav>${filesItem}${statusItem}${licenseItem}${githubItem}</nav></aside>`;
 }
 
-function appPage({ title, activePage, content, filesEnabled = true }) {
+function appPage({ activePage, content, filesEnabled = true }) {
   const licenseDialog = `<section class="license-dialog" id="license-dialog" popover role="dialog" aria-labelledby="license-title"><header class="license-dialog-header"><h2 class="license-dialog-title" id="license-title">MIT License</h2><button class="license-close" type="button" popovertarget="license-dialog" popovertargetaction="hide" aria-label="Close MIT License" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre class="license-copy">${escapeHtml(LICENSE_TEXT.replace(/^MIT License\n\n/, ""))}</pre></section>`;
   return `<!doctype html>
 <html lang="en">
@@ -377,16 +451,16 @@ function appPage({ title, activePage, content, filesEnabled = true }) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>${escapeHtml(title)} · R2Gate</title>
+  <title>R2Gate</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <style>${APP_STYLES}</style>
   <script>${APP_SCRIPT}</script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
-  <header class="topbar"><a class="brand-lockup" href="/" aria-label="R2Gate status">${databaseIcon()}<span>R2Gate</span></a><div class="top-actions"><button class="theme-toggle" type="button" aria-label="Switch theme" aria-pressed="false"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg></button></div></header>
+  <header class="topbar"><a class="brand-lockup" href="/" data-nav aria-label="R2Gate home">${databaseIcon()}<span>R2Gate</span></a><div class="top-actions"><button class="theme-toggle" type="button" aria-label="Switch theme" aria-pressed="false"><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg></button></div></header>
   ${navigation(activePage, filesEnabled)}
-  <div class="page-shell"><main class="page-content" id="main-content">${content}</main></div>
+  <div class="page-shell"><main class="page-content" id="main-content" tabindex="-1">${content}</main></div>
   ${licenseDialog}
   <div class="copy-feedback" role="status" aria-live="polite" hidden></div>
 </body>
@@ -572,10 +646,11 @@ function formatUploaded(uploaded, formatter) {
   const date = uploaded instanceof Date ? uploaded : new Date(uploaded);
   if (Number.isNaN(date.getTime())) return "Unknown";
 
-  const values = Object.fromEntries(
-    formatter.formatToParts(date).map(({ type, value }) => [type, value]),
-  );
-  return `${values.day} ${values.month} ${values.year} ${values.hour}:${values.minute}:${values.second}`;
+  const parts = {};
+  for (const { type, value } of formatter.formatToParts(date)) {
+    parts[type] = value;
+  }
+  return `${parts.day} ${parts.month} ${parts.year} ${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
 function formatContentType(object) {
@@ -585,7 +660,7 @@ function formatContentType(object) {
     : "application/octet-stream";
 }
 
-function filesPage({ objects, accessKeys, showAll, nextCursor, nextSig, timeZone, uploadedFormatter }) {
+function filesPage({ basePath = "/", objects, accessKeys, showAll, nextCursor, nextSig, timeZone, uploadedFormatter }) {
   const timeZoneLabel = timeZone === DEFAULT_TIME_ZONE
     ? "GMT+8"
     : timeZone;
@@ -602,7 +677,7 @@ function filesPage({ objects, accessKeys, showAll, nextCursor, nextSig, timeZone
       <span class="file-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4V20H7Z"/><path d="M14 3.5V8h4M10 12h5M10 15h5"/></svg></span>
       <span class="object-cell"><span class="object-name">${escapeHtml(object.key)}</span><span class="object-meta"><span class="meta-primary">${type} · ${size}</span><span class="meta-date">${uploaded} ${escapeHtml(timeZoneLabel)}</span></span></span>
       <span class="access-badge ${requiredKey ? "protected" : "public"}">${visibility}</span>
-      <span class="type-cell" title="${type}">${type}</span>
+      <span class="type-cell" title="${type}"><bdi>${type}</bdi></span>
       <span class="size-cell">${size}</span>
       <span class="date-cell">${uploaded}</span>
     </div><button class="copy-button" type="button" data-copy-href="${escapeHtml(href)}" aria-label="Copy link for ${escapeHtml(object.key)}" title="Copy link for ${escapeHtml(object.key)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></svg><span class="copy-label">Copy</span></button><a class="open-button" href="${escapeHtml(href)}" rel="noreferrer" aria-label="Open ${escapeHtml(object.key)}" title="Open ${escapeHtml(object.key)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 21H4V3h9l5 5v5M13 3v5h5"/><path d="M21 16h-6v6M15 16l7 7"/></svg><span class="open-label">Open</span></a><a class="download-button" href="${escapeHtml(downloadHref)}" download="${escapeHtml(filename)}" rel="noreferrer" aria-label="Download ${escapeHtml(object.key)}" title="Download ${escapeHtml(object.key)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"></path></svg><span class="download-label">Download</span></a></li>`;
@@ -613,7 +688,7 @@ function filesPage({ objects, accessKeys, showAll, nextCursor, nextSig, timeZone
     const params = new URLSearchParams();
     params.set("cursor", nextCursor);
     if (showAll) params.set("sig", nextSig);
-    nextLink = `<div class="pagination"><a class="next-button" href="${escapeHtml(`${FILES_PATH}?${params}`)}" rel="noreferrer">Next page <span aria-hidden="true">→</span></a></div>`;
+    nextLink = `<div class="pagination"><a class="next-button" href="${escapeHtml(`${basePath}?${params}`)}" data-nav rel="noreferrer">Next page <span aria-hidden="true">→</span></a></div>`;
   }
 
   const scope = showAll ? "All files" : "Public files";
@@ -625,12 +700,12 @@ function filesPage({ objects, accessKeys, showAll, nextCursor, nextSig, timeZone
     ${note}
     ${rows ? `<section class="file-list" aria-label="${scope}"><div class="file-list-head" aria-hidden="true"><span class="file-list-head-main"><span></span><span>Object key</span><span>Access</span><span>Type</span><span>Size</span><span>Uploaded (${escapeHtml(timeZoneLabel)})</span></span><span>Copy</span><span>Open</span><span>Download</span></div><ul>${rows}</ul></section>` : `<p class="empty">${emptyMessage}</p>`}
     ${nextLink}</section>`;
-  return appPage({ title: scope, activePage: "files", content });
+  return appPage({ activePage: "files", content });
 }
 
-function rootPage() {
+function statusPage() {
   const content = `<section class="status-view"><header class="page-header"><div><p class="eyebrow">Service</p><h1>Status</h1></div></header><div class="status-card"><span class="status-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 12 3.5 3.5 7.5-8"/></svg></span><p class="status-message">${SUCCESS_MESSAGE}</p><span class="ready-badge">READY</span></div></section>`;
-  return appPage({ title: "Status", activePage: "status", content });
+  return appPage({ activePage: "status", content });
 }
 
 function errorPage(status, messages) {
@@ -643,7 +718,7 @@ function errorPage(status, messages) {
     ? "Check the link and access key, or return to Files."
     : "Return to Status after resolving the error. Files navigation is disabled on this page.";
   const content = `<section class="status-view"><header class="page-header"><div><p class="eyebrow">${isClientError ? "Request error" : "Service error"}</p><h1>Status</h1></div></header><div class="status-card error"><span class="status-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 17h.01"/><path d="M10.3 4.7 3.8 16a2 2 0 0 0 1.7 3h13a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0Z"/></svg></span><div class="status-copy">${issueContent}<p class="status-detail">${detail}</p></div><span class="ready-badge">ERROR ${status}</span></div></section>`;
-  return appPage({ title: `Error ${status}`, activePage: "status", content, filesEnabled: isClientError });
+  return appPage({ activePage: "status", content, filesEnabled: isClientError });
 }
 
 function errorResponse(status, messages, isHead = false, extraHeaders = {}) {
@@ -682,7 +757,7 @@ export default {
 
     const configurationIssues = [];
     if (
-      !env.BUCKET ||
+      !env?.BUCKET ||
       typeof env.BUCKET.get !== "function" ||
       typeof env.BUCKET.head !== "function" ||
       typeof env.BUCKET.list !== "function"
@@ -729,13 +804,14 @@ export default {
       return errorResponse(500, [...new Set(configurationIssues)], isHead);
     }
 
-    if (url.pathname === "/") {
-      return new Response(isHead ? null : rootPage(), {
+    if (url.pathname === STATUS_PATH) {
+      return new Response(isHead ? null : statusPage(), {
         headers: PAGE_HEADERS,
       });
     }
 
-    if (url.pathname === FILES_PATH && !url.searchParams.has("object")) {
+    const isListingRoute = (url.pathname === "/" || url.pathname === FILES_PATH) && !url.searchParams.has("object");
+    if (isListingRoute) {
       if (url.searchParams.has("download")) {
         return errorResponse(400, "Bad Request", isHead);
       }
@@ -811,6 +887,7 @@ export default {
           nextSig = await cursorAccessToken(cursorKey, nextCursor);
         }
         const body = filesPage({
+          basePath: url.pathname,
           objects,
           accessKeys,
           showAll,
