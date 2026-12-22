@@ -43,9 +43,8 @@ jobs:
 
       - name: Test Worker and Pages runtime
         run: |
-          node --check worker.mjs
+          node --check _worker.js
           node --test tests/test_worker.mjs
-          cmp worker.mjs pages-dist/_worker.js
 
       - name: Verify protected files are not tracked
         run: |

@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 CONFIG_PATH = Path(__file__).resolve().with_name("config.json")
+MAX_OBJECT_KEY_LENGTH = 4096
 REQUIRED_CONFIG_KEYS = (
     "R2_ACCOUNT_ID",
     "R2_ACCESS_KEY_ID",
@@ -16,22 +17,32 @@ REQUIRED_CONFIG_KEYS = (
 
 MIME_TYPE_OVERRIDES = {
     ".csv": "text/csv",
+    ".css": "text/css",
+    ".js": "application/javascript",
+    ".mjs": "application/javascript",
+    ".json": "application/json",
+    ".md": "text/markdown",
     ".xml": "application/xml",
+    ".svg": "image/svg+xml",
     ".zip": "application/zip",
     ".gz": "application/gzip",
     ".gzip": "application/gzip",
     ".7z": "application/x-7z-compressed",
     ".rar": "application/vnd.rar",
     ".webp": "image/webp",
+    ".avif": "image/avif",
     ".flac": "audio/flac",
     ".aac": "audio/aac",
     ".avi": "video/x-msvideo",
+    ".mkv": "video/x-matroska",
     ".woff": "font/woff",
     ".woff2": "font/woff2",
     ".ttf": "font/ttf",
     ".otf": "font/otf",
+    ".wasm": "application/wasm",
     ".sh": "text/x-sh",
 }
+
 
 def guess_content_type(*file_names):
     for file_name in file_names:
@@ -69,10 +80,21 @@ def main():
         print(f"[ERROR] Missing config values: {', '.join(missing)}", file=sys.stderr)
         return 1
 
-    local_file = Path(config["LOCAL_FILE"])
+    account_id = config["R2_ACCOUNT_ID"].strip()
+    access_key_id = config["R2_ACCESS_KEY_ID"].strip()
+    secret_access_key = config["R2_SECRET_ACCESS_KEY"].strip()
+    bucket = config["R2_BUCKET_NAME"].strip()
+    local_file = Path(config["LOCAL_FILE"].strip())
     if not local_file.is_absolute():
         local_file = CONFIG_PATH.parent / local_file
-    object_key = config["R2_OBJECT_KEY"]
+    object_key = config["R2_OBJECT_KEY"].strip()
+
+    if object_key.startswith("/") or len(object_key) > MAX_OBJECT_KEY_LENGTH:
+        print(
+            "[ERROR] Invalid R2_OBJECT_KEY: must not start with '/' or exceed 4096 characters",
+            file=sys.stderr,
+        )
+        return 1
 
     if not local_file.is_file():
         print(f"[ERROR] Local file not found: {local_file}", file=sys.stderr)
@@ -82,16 +104,21 @@ def main():
 
     try:
         import boto3
+        from botocore.config import Config
         from botocore.exceptions import ClientError
 
         client = boto3.client(
             "s3",
-            endpoint_url=f"https://{config['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
-            aws_access_key_id=config["R2_ACCESS_KEY_ID"],
-            aws_secret_access_key=config["R2_SECRET_ACCESS_KEY"],
+            endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
+            aws_access_key_id=access_key_id,
+            aws_secret_access_key=secret_access_key,
             region_name="auto",
+            config=Config(
+                signature_version="s3v4",
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+            ),
         )
-        bucket = config["R2_BUCKET_NAME"]
 
         try:
             client.head_object(Bucket=bucket, Key=object_key)

@@ -1,31 +1,44 @@
 // Local preview with synthetic R2 data; no Cloudflare credentials or writes.
 import http from "node:http";
-import worker from "../worker.mjs";
+import worker from "../_worker.js";
 
 const port = 8799;
 const objects = [
-  { key: "public.txt", size: 128, type: "text/plain" },
+  { key: "argo-singbox.sh.sha256", size: 82, type: "application/octet-stream" },
+  { key: "argo-singbox.sh", size: 261327, type: "text/x-sh" },
   { key: "reports/报告 <Q>& ?.pdf", size: 2457600, type: "application/pdf" },
   { key: "releases/r2gate-desktop-preview-2026.10.11.zip", size: 18245248, type: "application/zip" },
   { key: "private.txt", size: 4096, type: "text/plain" },
 ].map(({ key, size, type }) => ({
-  key, size, uploaded: new Date("2026-10-11T02:03:04Z"),
+  key,
+  size,
+  uploaded: new Date("2026-12-18T02:31:24Z"),
   httpMetadata: { contentType: type },
 }));
-const object = (key) => objects.some((item) => item.key === key) ? {
-  body: `Preview file: ${key}`,
-  httpEtag: '"preview"',
-  writeHttpMetadata: (headers) => headers.set("content-type", "text/plain; charset=utf-8"),
-} : null;
+
+const findObject = (key) => {
+  const item = objects.find((entry) => entry.key === key);
+  if (!item) return null;
+  const body = `Preview file: ${item.key}`;
+  return {
+    body,
+    size: Buffer.byteLength(body),
+    uploaded: item.uploaded,
+    httpEtag: '"preview"',
+    writeHttpMetadata: (headers) => headers.set("content-type", item.httpMetadata.contentType),
+  };
+};
+
 const env = {
-  ACCESS_KEYS: JSON.stringify({ "private.txt": "preview-key&value" }),
-  BROWSE_UUID: "preview-browse",
+  KEYS: "# Local preview keys\nprivate.txt: preview-key&value",
+  UUID: "preview-browse",
   BUCKET: {
     list: async () => ({ objects, truncated: false }),
-    get: async (key) => object(key),
-    head: async (key) => object(key),
+    get: async (key) => findObject(key),
+    head: async (key) => findObject(key),
   },
 };
+
 http.createServer(async (request, response) => {
   try {
     const result = await worker.fetch(new Request(`http://127.0.0.1:${port}${request.url}`, {
@@ -40,5 +53,6 @@ http.createServer(async (request, response) => {
   }
 }).listen(port, "127.0.0.1", () => {
   console.log(`Status: http://127.0.0.1:${port}/`);
-  console.log(`Files: http://127.0.0.1:${port}/_files?uuid=preview-browse`);
+  console.log(`Public files: http://127.0.0.1:${port}/_files`);
+  console.log(`All files: http://127.0.0.1:${port}/_files?uuid=preview-browse`);
 });

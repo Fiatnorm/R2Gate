@@ -26,9 +26,9 @@ const FILES_PER_PAGE = 200;
 const MAX_QUERY_VALUE_LENGTH = 4096;
 const MAX_TOKEN_LENGTH = 128;
 const TEXT_ENCODER = new TextEncoder();
-// Optional Cloudflare Plaintext variable: set DISPLAY_TIME_ZONE to another
-// IANA time zone (for example, "Europe/London") to change uploaded-time display.
-const DEFAULT_DISPLAY_TIME_ZONE = "Asia/Singapore";
+// Optional Cloudflare Plaintext variable: set TZ to another IANA time zone
+// (for example, "Europe/London") to change uploaded-time display.
+const DEFAULT_TIME_ZONE = "Asia/Singapore";
 const CORS_HEADERS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, HEAD, OPTIONS",
@@ -58,8 +58,11 @@ const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"
 const APP_SCRIPT = `(() => {
   const root = document.documentElement;
   const preference = matchMedia('(prefers-color-scheme: dark)');
-  let saved;
-  try { saved = localStorage.getItem('r2gate-theme'); } catch {}
+  let saved = null;
+  try {
+    const stored = localStorage.getItem('r2gate-theme');
+    if (stored === 'light' || stored === 'dark') saved = stored;
+  } catch {}
   const apply = (theme) => {
     root.dataset.theme = theme;
     const toggle = document.querySelector('.theme-toggle');
@@ -69,7 +72,7 @@ const APP_SCRIPT = `(() => {
       toggle.title = toggle.getAttribute('aria-label');
     }
   };
-  apply(saved === 'light' || saved === 'dark' ? saved : preference.matches ? 'dark' : 'light');
+  apply(saved || (preference.matches ? 'dark' : 'light'));
   preference.addEventListener('change', () => { if (!saved) apply(preference.matches ? 'dark' : 'light'); });
   document.addEventListener('DOMContentLoaded', () => {
     apply(root.dataset.theme);
@@ -92,6 +95,7 @@ const APP_SCRIPT = `(() => {
           } else {
             const field = document.createElement('textarea');
             field.value = link;
+            field.readOnly = true;
             field.className = 'clipboard-field';
             document.body.append(field);
             try { field.select(); copied = document.execCommand('copy'); } finally { field.remove(); button.focus(); }
@@ -109,7 +113,7 @@ const APP_SCRIPT = `(() => {
 
 const PAGE_HEADERS = {
   ...CORS_HEADERS,
-  "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-roJoE3fJhKcYFGjGlSI1Gm9Ce+b9agme0tDYpFQSpAk='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-xpep7mT9nhqGpOvgl1qzPZHkTmmtiskMAIlwbg4hbyI='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "content-type": "text/html; charset=utf-8",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
@@ -272,48 +276,61 @@ const APP_STYLES = `
     :focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
     @media (max-width: 1240px) {
       .file-list-head { display: none; }
-      .file-row { grid-template-columns: minmax(0, 1fr) repeat(3, 44px); gap: 8px; min-height: 82px; padding: 0 14px; }
-      .file-main { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; min-height: 82px; padding: 12px 0; }
-      .file-icon { width: 28px; height: 28px; align-self: start; }
+      .file-row { grid-template-columns: minmax(0, 1fr) auto repeat(3, 44px); align-items: center; column-gap: 10px; min-height: 76px; padding: 12px 16px; }
+      .file-main { display: contents; }
+      .file-icon, .type-cell, .size-cell, .date-cell { display: none; }
+      .object-cell { grid-column: 1; min-width: 0; }
       .object-meta { display: block; overflow-wrap: anywhere; }
-      .type-cell, .size-cell, .date-cell { display: none; }
-      .access-badge { grid-column: 2; justify-self: start; min-height: 30px; padding: 0 9px; font-size: 11px; }
+      .meta-primary::after { content: " · "; }
+      .access-badge { grid-column: 2; justify-self: end; min-height: 28px; padding: 0 10px; font-size: 11.5px; white-space: nowrap; }
+      .copy-button { grid-column: 3; }
+      .open-button { grid-column: 4; }
+      .download-button { grid-column: 5; }
       .open-button, .download-button, .copy-button { width: 44px; height: 44px; padding: 0; }
       .open-label, .download-label, .copy-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     }
     @media (max-width: 760px) {
-      .topbar { height: 64px; padding: 0 16px; }
+      .topbar { height: 56px; padding: 0 16px; }
       .brand-lockup { gap: 10px; font-size: 20px; }
-      .brand-icon { width: 38px; height: 38px; }
-      .nav-rail { inset: auto 0 0 0; width: auto; height: 76px; padding: 5px 8px max(5px, env(safe-area-inset-bottom)); border-top: 1px solid var(--outline-variant); border-right: 0; }
+      .brand-icon { width: 34px; height: 34px; }
+      .nav-rail { inset: auto 0 0 0; width: auto; height: calc(64px + env(safe-area-inset-bottom)); padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--outline-variant); border-right: 0; }
       .nav-rail nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-      .nav-item { width: 100%; min-height: 62px; border-radius: 20px; }
+      .nav-item { width: 100%; min-height: 54px; padding: 4px; border-radius: 18px; font-size: 11px; gap: 2px; }
+      .nav-item svg { width: 21px; height: 21px; }
       .nav-item.license { margin-top: 0; }
       .license-dialog { width: calc(100% - 32px); max-height: calc(100dvh - 80px); border-radius: 20px; }
-      .license-dialog-header { min-height: 72px; padding: 14px 14px 14px 20px; }
-      .license-dialog-title { font-size: 24px; }
-      .license-close { width: 44px; height: 44px; border-radius: 14px; }
-      .license-copy { max-height: calc(100dvh - 153px); padding: 20px 20px 24px; font-size: 12px; line-height: 1.6; }
-      .page-shell { margin-left: 0; padding: 64px 0 76px; }
-      .page-content { width: calc(100% - 24px); padding: 28px 0 36px; }
-      .page-header { align-items: center; gap: 12px; margin-bottom: 20px; }
-      h1 { font-size: clamp(36px, 12vw, 48px); }
-      .status-view { min-height: calc(100vh - 204px); }
-      .status-card { grid-template-columns: 52px minmax(0, 1fr); gap: 16px; min-height: 132px; padding: 22px; border-radius: 24px; }
+      .license-dialog-header { min-height: 68px; padding: 12px 14px 12px 20px; }
+      .license-dialog-title { font-size: 22px; }
+      .license-close { width: 40px; height: 40px; border-radius: 12px; }
+      .license-copy { max-height: calc(100dvh - 148px); padding: 16px 20px 20px; font-size: 12px; line-height: 1.6; }
+      .page-shell { margin-left: 0; padding: 56px 0 calc(68px + env(safe-area-inset-bottom)); }
+      .page-content { width: calc(100% - 24px); padding: 18px 0 24px; }
+      .page-header { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 14px; }
+      .eyebrow { display: none; }
+      h1 { font-size: 28px; }
+      .scope-chip { min-height: 30px; padding: 0 12px; font-size: 12px; }
+      .status-view { min-height: calc(100dvh - 180px); }
+      .status-card { grid-template-columns: 52px minmax(0, 1fr); gap: 16px; min-height: 124px; padding: 20px; border-radius: 20px; }
       .status-check { width: 52px; height: 52px; border-radius: 18px; }
       .ready-badge { grid-column: 1 / -1; justify-self: start; }
-      .security-note { align-items: start; }
-      .file-list { border-radius: 20px; }
-      .pagination { margin-top: 16px; }
+      .security-note { align-items: center; min-height: 40px; margin-bottom: 12px; padding: 8px 12px; border-radius: 12px; font-size: 12.5px; gap: 8px; }
+      .security-note svg { width: 17px; height: 17px; }
+      .file-list { border-radius: 18px; }
+      .file-row { grid-template-columns: minmax(0, 1fr) 40px 40px 40px; grid-template-rows: auto auto; gap: 6px; min-height: 0; padding: 11px 12px; }
+      .object-cell { display: contents; }
+      .object-name { grid-column: 1 / 3; grid-row: 1; align-self: center; font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+      .access-badge { grid-column: 3 / 5; grid-row: 1; justify-self: end; align-self: start; min-height: 22px; padding: 0 8px; font-size: 11px; line-height: 1.2; }
+      .object-meta { grid-column: 1; grid-row: 2; align-self: center; margin: 0; font-size: 11.5px; line-height: 1.35; overflow-wrap: anywhere; }
+      .meta-primary::after { content: ""; }
+      .meta-primary, .meta-date { display: block; }
+      .copy-button { grid-column: 2; grid-row: 2; }
+      .open-button { grid-column: 3; grid-row: 2; }
+      .download-button { grid-column: 4; grid-row: 2; }
+      .open-button, .download-button, .copy-button { width: 40px; min-width: 40px; height: 40px; min-height: 40px; align-self: center; justify-self: center; }
+      .open-button svg, .download-button svg, .copy-button svg { width: 17px; height: 17px; }
+      .copy-feedback { bottom: calc(76px + env(safe-area-inset-bottom)); }
+      .pagination { margin-top: 14px; }
       .next-button { width: 100%; }
-    }
-    @media (max-width: 420px) {
-      .page-header { align-items: start; flex-direction: column; }
-      .scope-chip { min-height: 36px; }
-    }
-    @media (max-width: 420px) {
-      .file-row { grid-template-columns: repeat(3, 44px) minmax(0, 1fr); padding: 12px; }
-      .file-main { grid-column: 1 / -1; min-height: 0; padding: 0; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
@@ -353,7 +370,7 @@ function navigation(activePage, filesEnabled = true) {
 }
 
 function appPage({ title, activePage, content, filesEnabled = true }) {
-  const licenseDialog = `<section class="license-dialog" id="license-dialog" popover role="dialog" aria-modal="true" aria-labelledby="license-title"><header class="license-dialog-header"><h2 class="license-dialog-title" id="license-title">MIT License</h2><button class="license-close" type="button" popovertarget="license-dialog" popovertargetaction="hide" aria-label="Close MIT License" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre class="license-copy">${escapeHtml(LICENSE_TEXT.replace(/^MIT License\n\n/, ""))}</pre></section>`;
+  const licenseDialog = `<section class="license-dialog" id="license-dialog" popover role="dialog" aria-labelledby="license-title"><header class="license-dialog-header"><h2 class="license-dialog-title" id="license-title">MIT License</h2><button class="license-close" type="button" popovertarget="license-dialog" popovertargetaction="hide" aria-label="Close MIT License" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre class="license-copy">${escapeHtml(LICENSE_TEXT.replace(/^MIT License\n\n/, ""))}</pre></section>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -376,39 +393,110 @@ function appPage({ title, activePage, content, filesEnabled = true }) {
 </html>`;
 }
 
-function timingSafeEqual(left, right, maxLength = MAX_TOKEN_LENGTH) {
+async function sha256Bytes(value) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(value)));
+}
+
+async function timingSafeEqual(left, right, maxLength = MAX_TOKEN_LENGTH) {
   if (
     typeof left !== "string" ||
     typeof right !== "string" ||
+    !left ||
+    !right ||
     left.length > maxLength ||
     right.length > maxLength
   ) {
     return false;
   }
 
-  const leftBytes = TEXT_ENCODER.encode(left);
-  const rightBytes = TEXT_ENCODER.encode(right);
-  const length = Math.max(leftBytes.length, rightBytes.length);
-  let difference = leftBytes.length ^ rightBytes.length;
-
-  for (let index = 0; index < length; index += 1) {
-    difference |= (leftBytes[index] || 0) ^ (rightBytes[index] || 0);
+  const [leftDigest, rightDigest] = await Promise.all([
+    sha256Bytes(left),
+    sha256Bytes(right),
+  ]);
+  let difference = 0;
+  for (let index = 0; index < leftDigest.length; index += 1) {
+    difference |= leftDigest[index] ^ rightDigest[index];
   }
-
   return difference === 0;
 }
 
-async function cursorAccessToken(secret, cursor) {
-  const key = await crypto.subtle.importKey(
+async function importCursorKey(secret) {
+  return crypto.subtle.importKey(
     "raw",
     TEXT_ENCODER.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
   );
-  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, TEXT_ENCODER.encode(cursor)));
+}
+
+async function cursorAccessToken(hmacKey, cursor) {
+  const signature = new Uint8Array(
+    await crypto.subtle.sign("HMAC", hmacKey, TEXT_ENCODER.encode(cursor)),
+  );
   const binary = String.fromCharCode(...signature);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function getEnvVar(env, primary, legacy) {
+  return env?.[primary] !== undefined ? env[primary] : env?.[legacy];
+}
+
+// Accepts either JSON (single-line or multi-line) or plain "path: secret" / "path = secret" lines.
+function parseAccessKeys(raw) {
+  const trimmed = raw.trim();
+  const map = Object.create(null);
+
+  if (trimmed.startsWith("{")) {
+    const parsed = JSON.parse(trimmed);
+    if (parsed === null || Array.isArray(parsed) || typeof parsed !== "object") {
+      throw new Error();
+    }
+    for (const [objectKey, value] of Object.entries(parsed)) {
+      if (
+        !objectKey ||
+        !objectKey.trim() ||
+        objectKey.length > MAX_QUERY_VALUE_LENGTH ||
+        typeof value !== "string" ||
+        !value.trim() ||
+        value.length > MAX_QUERY_VALUE_LENGTH
+      ) {
+        throw new Error();
+      }
+      map[objectKey] = value;
+    }
+    return map;
+  }
+
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+
+    const colonIndex = line.indexOf(":");
+    const equalIndex = line.indexOf("=");
+    let separatorIndex = -1;
+    if (colonIndex !== -1 && equalIndex !== -1) {
+      separatorIndex = Math.min(colonIndex, equalIndex);
+    } else {
+      separatorIndex = colonIndex !== -1 ? colonIndex : equalIndex;
+    }
+    if (separatorIndex === -1) throw new Error();
+
+    const objectKey = line.slice(0, separatorIndex).trim();
+    const secret = line.slice(separatorIndex + 1).trim();
+    if (
+      !objectKey ||
+      objectKey.length > MAX_QUERY_VALUE_LENGTH ||
+      !secret ||
+      secret.length > MAX_QUERY_VALUE_LENGTH ||
+      Object.hasOwn(map, objectKey)
+    ) {
+      throw new Error();
+    }
+    map[objectKey] = secret;
+  }
+
+  return map;
 }
 
 function requiredKeyFor(accessKeys, objectKey) {
@@ -501,10 +589,10 @@ function formatContentType(object) {
     : "application/octet-stream";
 }
 
-function filesPage({ objects, accessKeys, showAll, nextCursor, nextToken, displayTimeZone, uploadedFormatter }) {
-  const timeZoneLabel = displayTimeZone === DEFAULT_DISPLAY_TIME_ZONE
+function filesPage({ objects, accessKeys, showAll, nextCursor, nextToken, timeZone, uploadedFormatter }) {
+  const timeZoneLabel = timeZone === DEFAULT_TIME_ZONE
     ? "GMT+8"
-    : displayTimeZone;
+    : timeZone;
   const rows = objects.map((object) => {
     const requiredKey = requiredKeyFor(accessKeys, object.key);
     const href = objectHref(object.key, requiredKey);
@@ -516,7 +604,7 @@ function filesPage({ objects, accessKeys, showAll, nextCursor, nextToken, displa
     const uploaded = escapeHtml(formatUploaded(object.uploaded, uploadedFormatter));
     return `<li class="file-row"><div class="file-main" title="${escapeHtml(object.key)}">
       <span class="file-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4V20H7Z"/><path d="M14 3.5V8h4M10 12h5M10 15h5"/></svg></span>
-      <span class="object-cell"><span class="object-name">${escapeHtml(object.key)}</span><span class="object-meta">${type} · ${size} · ${uploaded} ${escapeHtml(timeZoneLabel)}</span></span>
+      <span class="object-cell"><span class="object-name">${escapeHtml(object.key)}</span><span class="object-meta"><span class="meta-primary">${type} · ${size}</span><span class="meta-date">${uploaded} ${escapeHtml(timeZoneLabel)}</span></span></span>
       <span class="access-badge ${requiredKey ? "protected" : "public"}">${visibility}</span>
       <span class="type-cell" title="${type}">${type}</span>
       <span class="size-cell">${size}</span>
@@ -551,11 +639,15 @@ function rootPage() {
 
 function errorPage(status, messages) {
   const issues = Array.isArray(messages) ? messages : [messages];
+  const isClientError = status >= 400 && status < 500;
   const issueContent = issues.length === 1
     ? `<p class="status-message">${escapeHtml(issues[0])}</p>`
     : `<p class="status-message">${issues.length} configuration issues found</p><ul class="status-issues">${issues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>`;
-  const content = `<section class="status-view"><header class="page-header"><div><p class="eyebrow">Service error</p><h1>Status</h1></div></header><div class="status-card error"><span class="status-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 17h.01"/><path d="M10.3 4.7 3.8 16a2 2 0 0 0 1.7 3h13a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0Z"/></svg></span><div class="status-copy">${issueContent}<p class="status-detail">Return to Status after resolving the error. Files navigation is disabled on this page.</p></div><span class="ready-badge">ERROR ${status}</span></div></section>`;
-  return appPage({ title: `Error ${status}`, activePage: "status", content, filesEnabled: false });
+  const detail = isClientError
+    ? "Check the link and access key, or return to Files."
+    : "Return to Status after resolving the error. Files navigation is disabled on this page.";
+  const content = `<section class="status-view"><header class="page-header"><div><p class="eyebrow">${isClientError ? "Request error" : "Service error"}</p><h1>Status</h1></div></header><div class="status-card error"><span class="status-check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 17h.01"/><path d="M10.3 4.7 3.8 16a2 2 0 0 0 1.7 3h13a2 2 0 0 0 1.7-3L13.7 4.7a2 2 0 0 0-3.4 0Z"/></svg></span><div class="status-copy">${issueContent}<p class="status-detail">${detail}</p></div><span class="ready-badge">ERROR ${status}</span></div></section>`;
+  return appPage({ title: `Error ${status}`, activePage: "status", content, filesEnabled: isClientError });
 }
 
 function errorResponse(status, messages, isHead = false, extraHeaders = {}) {
@@ -602,50 +694,39 @@ export default {
       configurationIssues.push("R2 bucket binding is not configured");
     }
 
+    const rawKeys = getEnvVar(env, "KEYS", "ACCESS_KEYS");
     let accessKeys;
-    if (typeof env.ACCESS_KEYS !== "string" || !env.ACCESS_KEYS.trim()) {
-      configurationIssues.push("ACCESS_KEYS variable is not configured");
+    if (typeof rawKeys !== "string" || !rawKeys.trim()) {
+      configurationIssues.push("KEYS variable is not configured");
     } else {
       try {
-        accessKeys = JSON.parse(env.ACCESS_KEYS);
-        if (
-          accessKeys === null ||
-          Array.isArray(accessKeys) ||
-          typeof accessKeys !== "object" ||
-          Object.entries(accessKeys).some(([objectKey, value]) =>
-            !objectKey ||
-            objectKey.length > MAX_QUERY_VALUE_LENGTH ||
-            typeof value !== "string" ||
-            !value ||
-            value.length > MAX_QUERY_VALUE_LENGTH
-          )
-        ) {
-          throw new Error();
-        }
+        accessKeys = parseAccessKeys(rawKeys);
       } catch {
-        configurationIssues.push("Invalid ACCESS_KEYS configuration");
+        configurationIssues.push("Invalid KEYS configuration");
       }
     }
 
-    if (typeof env.BROWSE_UUID !== "string" || !env.BROWSE_UUID.trim()) {
-      configurationIssues.push("BROWSE_UUID variable is not configured");
-    } else if (env.BROWSE_UUID.length > MAX_TOKEN_LENGTH) {
-      configurationIssues.push("Invalid BROWSE_UUID configuration");
+    const browseUuid = getEnvVar(env, "UUID", "BROWSE_UUID");
+    if (typeof browseUuid !== "string" || !browseUuid.trim()) {
+      configurationIssues.push("UUID variable is not configured");
+    } else if (browseUuid.length > MAX_TOKEN_LENGTH || browseUuid !== browseUuid.trim()) {
+      configurationIssues.push("Invalid UUID configuration");
     }
 
-    let displayTimeZone = DEFAULT_DISPLAY_TIME_ZONE;
-    if (env.DISPLAY_TIME_ZONE !== undefined && env.DISPLAY_TIME_ZONE !== null) {
-      if (typeof env.DISPLAY_TIME_ZONE !== "string" || !env.DISPLAY_TIME_ZONE.trim()) {
-        configurationIssues.push("Invalid DISPLAY_TIME_ZONE configuration");
+    const rawTimeZone = getEnvVar(env, "TZ", "DISPLAY_TIME_ZONE");
+    let timeZone = DEFAULT_TIME_ZONE;
+    if (rawTimeZone !== undefined && rawTimeZone !== null) {
+      if (typeof rawTimeZone !== "string" || !rawTimeZone.trim()) {
+        configurationIssues.push("Invalid TZ configuration");
       } else {
-        displayTimeZone = env.DISPLAY_TIME_ZONE.trim();
+        timeZone = rawTimeZone.trim();
       }
     }
     let uploadedFormatter;
     try {
-      uploadedFormatter = createUploadedFormatter(displayTimeZone);
+      uploadedFormatter = createUploadedFormatter(timeZone);
     } catch {
-      configurationIssues.push("Invalid DISPLAY_TIME_ZONE configuration");
+      configurationIssues.push("Invalid TZ configuration");
     }
 
     if (configurationIssues.length) {
@@ -675,18 +756,20 @@ export default {
       }
 
       const showAll = uuidValues.length > 0 || tokenValues.length > 0;
+      let cursorKey = null;
       if (showAll) {
         let authorized = false;
         if (uuidValues.length === 1 && tokenValues.length === 0) {
-          authorized = timingSafeEqual(uuidValues[0], env.BROWSE_UUID);
+          authorized = await timingSafeEqual(uuidValues[0], browseUuid);
         } else if (
           uuidValues.length === 0 &&
           tokenValues.length === 1 &&
           cursorValues.length === 1 &&
           cursorValues[0]
         ) {
-          const expectedToken = await cursorAccessToken(env.BROWSE_UUID, cursorValues[0]);
-          authorized = timingSafeEqual(tokenValues[0], expectedToken);
+          cursorKey = await importCursorKey(browseUuid);
+          const expectedToken = await cursorAccessToken(cursorKey, cursorValues[0]);
+          authorized = await timingSafeEqual(tokenValues[0], expectedToken);
         }
         if (!authorized) {
           return errorResponse(403, "Forbidden", isHead);
@@ -726,16 +809,18 @@ export default {
           throw new Error("Invalid R2 pagination cursor");
         }
         const nextCursor = result.truncated ? result.cursor : "";
-        const nextToken = nextCursor && showAll
-          ? await cursorAccessToken(env.BROWSE_UUID, nextCursor)
-          : "";
+        let nextToken = "";
+        if (nextCursor && showAll) {
+          cursorKey ||= await importCursorKey(browseUuid);
+          nextToken = await cursorAccessToken(cursorKey, nextCursor);
+        }
         const body = filesPage({
           objects,
           accessKeys,
           showAll,
           nextCursor,
           nextToken,
-          displayTimeZone,
+          timeZone,
           uploadedFormatter,
         });
         return new Response(body, { headers: FILES_HEADERS });
@@ -784,15 +869,11 @@ export default {
     const downloadRequested = downloadValues.length === 1;
     const requiredKey = requiredKeyFor(accessKeys, objectKey);
 
-    if (typeof requiredKey !== "string") {
-      return errorResponse(500, "Invalid ACCESS_KEYS configuration", isHead);
-    }
-
     if (requiredKey) {
       const keyValues = url.searchParams.getAll("key");
       if (
         keyValues.length !== 1 ||
-        !timingSafeEqual(keyValues[0], requiredKey, MAX_QUERY_VALUE_LENGTH)
+        !(await timingSafeEqual(keyValues[0], requiredKey, MAX_QUERY_VALUE_LENGTH))
       ) {
         return errorResponse(403, "Forbidden", isHead);
       }
@@ -810,13 +891,19 @@ export default {
       const headers = new Headers(CORS_HEADERS);
       object.writeHttpMetadata(headers);
       headers.set("etag", object.httpEtag);
+      headers.set("x-content-type-options", "nosniff");
+      if (Number.isFinite(object.size) && object.size >= 0) {
+        headers.set("content-length", String(object.size));
+      }
+      if (object.uploaded instanceof Date && !Number.isNaN(object.uploaded.getTime())) {
+        headers.set("last-modified", object.uploaded.toUTCString());
+      }
       if (downloadRequested) {
         headers.set("content-disposition", contentDisposition(objectKey));
       }
       if (requiredKey) {
         headers.set("cache-control", "private, no-store");
         headers.set("referrer-policy", "no-referrer");
-        headers.set("x-content-type-options", "nosniff");
       }
 
       return new Response(isHead ? null : object.body, { headers });

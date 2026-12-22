@@ -1,55 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
-import worker from "../worker.mjs";
+import worker from "../_worker.js";
 
-test("UI scripts are hash-authorized and Copy preserves encoded file access links", async () => {
-  const key = 'folder/报告 <script>& "?.txt';
-  const env = {
-    BUCKET: makeBucket({ missing: ["missing.txt"], listed: [makeListedObject(key), makeListedObject("public.txt")] }),
-    ACCESS_KEYS: JSON.stringify({ [key]: 'key&"value' }),
-    BROWSE_UUID: "browse-uuid",
-  };
-  for (const path of ["/", "/_files?uuid=browse-uuid", "/missing.txt"]) {
-    const response = await worker.fetch(new Request(`https://example.com${path}`), env);
-    const body = await response.text();
-    const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    assert.equal(scripts.length, 1);
-    const hash = createHash("sha256").update(scripts[0][1]).digest("base64");
-    assert.ok(response.headers.get("content-security-policy").includes(`script-src 'sha256-${hash}'`));
-    assert.doesNotMatch(response.headers.get("content-security-policy"), /script-src 'unsafe-inline'/);
-    assert.match(body, /class="theme-toggle"/);
-    assert.match(body, /:root\[data-theme="light"\]/);
-    assert.doesNotMatch(scripts[0][1], /browse-uuid|key&amp;/);
-    if (path.startsWith("/_files")) {
-      const rows = [...body.matchAll(/<li class="file-row">([\s\S]*?)<\/li>/g)];
-      assert.equal(rows.length, 2);
-      for (const [, row] of rows) {
-        assert.match(row, /class="copy-button"[\s\S]*class="open-button"[\s\S]*class="download-button"/);
-        const open = row.match(/class="open-button" href="([^"]+)"/)[1];
-        const copy = row.match(/class="copy-button" type="button" data-copy-href="([^"]+)"/)[1];
-        assert.equal(copy, open);
-        assert.doesNotMatch(copy, /download=|uuid=/);
-      }
-      assert.match(body, /data-copy-href="\/_files\?object=folder%2F[^\"]+&amp;key=key%26%22value"/);
-      assert.doesNotMatch(body, /<script>&/);
-      assert.doesNotMatch(body, /Protected access|Public access|class="top-meta"/);
-    }
-  }
-});
-
+const REPO_LICENSE = readFileSync(new URL("../LICENSE", import.meta.url), "utf8").trim();
 
 function makeObject(key) {
+  const body = `body:${key}`;
   return {
-    body: `body:${key}`,
+    body,
+    size: Buffer.byteLength(body),
+    uploaded: new Date("2026-08-25T00:00:00.000Z"),
     httpEtag: `etag-${encodeURIComponent(key)}`,
     writeHttpMetadata(headers) {
       headers.set("content-type", "text/plain");
     },
   };
 }
-
 
 function makeListedObject(key, size = 128) {
   return {
@@ -59,35 +28,6 @@ function makeListedObject(key, size = 128) {
     httpMetadata: { contentType: "text/plain" },
   };
 }
-
-
-async function assertErrorPage(response, status, messages) {
-  const expectedMessages = Array.isArray(messages) ? messages : [messages];
-  assert.equal(response.status, status);
-  assert.match(response.headers.get("content-type"), /^text\/html/);
-  assert.equal(response.headers.get("cache-control"), "private, no-store");
-  assert.equal(response.headers.get("access-control-allow-origin"), "*");
-  assert.equal(response.headers.get("access-control-allow-methods"), "GET, HEAD, OPTIONS");
-  assert.equal(response.headers.get("access-control-max-age"), "86400");
-  const body = await response.text();
-  assert.match(body, /<h1>Status<\/h1>/);
-  for (const message of expectedMessages) assert.ok(body.includes(message));
-  if (expectedMessages.length > 1) {
-    assert.ok(body.includes(`${expectedMessages.length} configuration issues found`));
-    assert.equal((body.match(/<li>/g) || []).length, expectedMessages.length);
-  }
-  assert.match(body, new RegExp(`ERROR ${status}`));
-  assert.match(body, /class="nav-item disabled" aria-disabled="true"[\s\S]*Files/);
-  assert.doesNotMatch(body, /href="\/_files"/);
-  assert.match(body, /<button class="nav-item license" type="button" popovertarget="license-dialog" aria-haspopup="dialog">/);
-  assert.match(body, /id="license-dialog" popover role="dialog" aria-modal="true" aria-labelledby="license-title"/);
-  assert.match(body, /Copyright \(c\) 2026 Fiatnorm/);
-  assert.match(body, /\.license-dialog \{ width: min\(720px, calc\(100% - 48px\)\); max-height: min\(640px, calc\(100dvh - 96px\)\);/);
-  assert.match(body, /font: 450 13px\/1\.65 ui-monospace/);
-  assert.match(body, /popovertargetaction="hide" aria-label="Close MIT License" autofocus/);
-  assert.doesNotMatch(body, /raw\.githubusercontent\.com\/Fiatnorm\/R2Gate\/refs\/heads\/main\/LICENSE/);
-}
-
 
 function makeBucket({
   missing = [],
@@ -121,77 +61,155 @@ function makeBucket({
   };
 }
 
+async function assertErrorPage(response, status, messages) {
+  const expectedMessages = Array.isArray(messages) ? messages : [messages];
+  const isClientError = status >= 400 && status < 500;
+  assert.equal(response.status, status);
+  assert.match(response.headers.get("content-type"), /^text\/html/);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal(response.headers.get("access-control-allow-origin"), "*");
+  assert.equal(response.headers.get("access-control-allow-methods"), "GET, HEAD, OPTIONS");
+  assert.equal(response.headers.get("access-control-max-age"), "86400");
+  const body = await response.text();
+  assert.match(body, /<h1>Status<\/h1>/);
+  for (const message of expectedMessages) assert.ok(body.includes(message));
+  if (expectedMessages.length > 1) {
+    assert.ok(body.includes(`${expectedMessages.length} configuration issues found`));
+    assert.equal((body.match(/<li>/g) || []).length, expectedMessages.length);
+  }
+  assert.match(body, new RegExp(`ERROR ${status}`));
+  if (isClientError) {
+    assert.match(body, /href="\/_files"[\s\S]*Files/);
+    assert.match(body, /Request error/);
+  } else {
+    assert.match(body, /class="nav-item disabled" aria-disabled="true"[\s\S]*Files/);
+    assert.doesNotMatch(body, /href="\/_files"/);
+  }
+  assert.match(body, /<button class="nav-item license" type="button" popovertarget="license-dialog" aria-haspopup="dialog">/);
+  assert.match(body, /id="license-dialog" popover role="dialog" aria-labelledby="license-title"/);
+  assert.doesNotMatch(body, /aria-modal="true"/);
+  const licenseBody = REPO_LICENSE
+    .replace(/\r\n/g, "\n")
+    .replace(/^MIT License\n\n/, "")
+    .replace(/"/g, "&quot;");
+  assert.ok(body.includes(licenseBody));
+  assert.match(body, /popovertargetaction="hide" aria-label="Close MIT License" autofocus/);
+  assert.doesNotMatch(body, /raw\.githubusercontent\.com\/Fiatnorm\/R2Gate\/refs\/heads\/main\/LICENSE/);
+}
+
+test("UI scripts are hash-authorized and Copy preserves encoded file access links", async () => {
+  const key = 'folder/报告 <script>& "?.txt';
+  const env = {
+    BUCKET: makeBucket({ missing: ["missing.txt"], listed: [makeListedObject(key), makeListedObject("public.txt")] }),
+    KEYS: JSON.stringify({ [key]: 'key&"value' }),
+    UUID: "browse-uuid",
+  };
+  for (const path of ["/", "/_files?uuid=browse-uuid", "/missing.txt"]) {
+    const response = await worker.fetch(new Request(`https://example.com${path}`), env);
+    const body = await response.text();
+    const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    assert.equal(scripts.length, 1);
+    const hash = createHash("sha256").update(scripts[0][1]).digest("base64");
+    assert.ok(response.headers.get("content-security-policy").includes(`script-src 'sha256-${hash}'`));
+    assert.doesNotMatch(response.headers.get("content-security-policy"), /script-src 'unsafe-inline'/);
+    assert.match(body, /class="theme-toggle"/);
+    assert.match(body, /:root\[data-theme="light"\]/);
+    assert.doesNotMatch(scripts[0][1], /browse-uuid|key&amp;/);
+    if (path.startsWith("/_files")) {
+      const rows = [...body.matchAll(/<li class="file-row">([\s\S]*?)<\/li>/g)];
+      assert.equal(rows.length, 2);
+      for (const [, row] of rows) {
+        assert.match(row, /class="copy-button"[\s\S]*class="open-button"[\s\S]*class="download-button"/);
+        const open = row.match(/class="open-button" href="([^"]+)"/)[1];
+        const copy = row.match(/class="copy-button" type="button" data-copy-href="([^"]+)"/)[1];
+        assert.equal(copy, open);
+        assert.doesNotMatch(copy, /download=|uuid=/);
+      }
+      assert.match(body, /data-copy-href="\/_files\?object=folder%2F[^\"]+&amp;key=key%26%22value"/);
+      assert.doesNotMatch(body, /<script>&/);
+      assert.doesNotMatch(body, /Protected access|Public access|class="top-meta"/);
+    }
+  }
+});
 
 test("root reports deployment configuration", async () => {
   let response = await worker.fetch(new Request("https://example.com/"), {});
   await assertErrorPage(response, 500, [
     "R2 bucket binding is not configured",
-    "ACCESS_KEYS variable is not configured",
-    "BROWSE_UUID variable is not configured",
+    "KEYS variable is not configured",
+    "UUID variable is not configured",
   ]);
 
   const bucket = makeBucket();
   response = await worker.fetch(new Request("https://example.com/"), { BUCKET: bucket });
   await assertErrorPage(response, 500, [
-    "ACCESS_KEYS variable is not configured",
-    "BROWSE_UUID variable is not configured",
+    "KEYS variable is not configured",
+    "UUID variable is not configured",
   ]);
 
   response = await worker.fetch(new Request("https://example.com/"), {
     BUCKET: bucket,
-    ACCESS_KEYS: "{}",
+    KEYS: "{}",
   });
-  await assertErrorPage(response, 500, "BROWSE_UUID variable is not configured");
+  await assertErrorPage(response, 500, "UUID variable is not configured");
 
   response = await worker.fetch(new Request("https://example.com/"), {
     BUCKET: bucket,
-    ACCESS_KEYS: "not-json",
-    BROWSE_UUID: "browse-uuid",
+    KEYS: "{not-json",
+    UUID: "browse-uuid",
   });
-  await assertErrorPage(response, 500, "Invalid ACCESS_KEYS configuration");
+  await assertErrorPage(response, 500, "Invalid KEYS configuration");
 
   response = await worker.fetch(new Request("https://example.com/"), {
     BUCKET: bucket,
-    ACCESS_KEYS: JSON.stringify({ "private.txt": 123 }),
-    BROWSE_UUID: "browse-uuid",
+    KEYS: JSON.stringify({ "private.txt": 123 }),
+    UUID: "browse-uuid",
   });
-  await assertErrorPage(response, 500, "Invalid ACCESS_KEYS configuration");
+  await assertErrorPage(response, 500, "Invalid KEYS configuration");
 
-  for (const invalidAccessKeys of [
-    { "private.txt": "" },
-    { "": "file-key" },
-    { "private.txt": "x".repeat(4097) },
+  for (const invalidKeys of [
+    JSON.stringify({ "private.txt": "" }),
+    JSON.stringify({ "private.txt": "   " }),
+    JSON.stringify({ "": "file-key" }),
+    JSON.stringify({ "private.txt": "x".repeat(4097) }),
+    "missing-separator",
+    "private.txt: ",
+    ": secret",
+    "dup.txt: one\ndup.txt: two",
+    `private.txt: ${"x".repeat(4097)}`,
   ]) {
     response = await worker.fetch(new Request("https://example.com/"), {
       BUCKET: bucket,
-      ACCESS_KEYS: JSON.stringify(invalidAccessKeys),
-      BROWSE_UUID: "browse-uuid",
+      KEYS: invalidKeys,
+      UUID: "browse-uuid",
     });
-    await assertErrorPage(response, 500, "Invalid ACCESS_KEYS configuration");
+    await assertErrorPage(response, 500, "Invalid KEYS configuration");
+  }
+
+  for (const invalidUuid of ["x".repeat(129), " browse-uuid", "browse-uuid\n"]) {
+    response = await worker.fetch(new Request("https://example.com/"), {
+      BUCKET: bucket,
+      KEYS: "{}",
+      UUID: invalidUuid,
+    });
+    await assertErrorPage(response, 500, "Invalid UUID configuration");
   }
 
   response = await worker.fetch(new Request("https://example.com/"), {
     BUCKET: bucket,
-    ACCESS_KEYS: "{}",
-    BROWSE_UUID: "x".repeat(129),
-  });
-  await assertErrorPage(response, 500, "Invalid BROWSE_UUID configuration");
-
-  response = await worker.fetch(new Request("https://example.com/"), {
-    BUCKET: bucket,
-    ACCESS_KEYS: "not-json",
-    DISPLAY_TIME_ZONE: "Not/A_Time_Zone",
+    KEYS: "{not-json",
+    TZ: "Not/A_Time_Zone",
   });
   await assertErrorPage(response, 500, [
-    "Invalid ACCESS_KEYS configuration",
-    "BROWSE_UUID variable is not configured",
-    "Invalid DISPLAY_TIME_ZONE configuration",
+    "Invalid KEYS configuration",
+    "UUID variable is not configured",
+    "Invalid TZ configuration",
   ]);
 
   response = await worker.fetch(new Request("https://example.com/"), {
     BUCKET: bucket,
-    ACCESS_KEYS: "{}",
-    BROWSE_UUID: "browse-uuid",
+    KEYS: "{}",
+    UUID: "browse-uuid",
   });
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type"), /^text\/html/);
@@ -204,7 +222,6 @@ test("root reports deployment configuration", async () => {
   assert.match(body, /href="\/_files"[\s\S]*Files/);
   assert.match(body, /href="https:\/\/github\.com\/Fiatnorm\/R2Gate" target="_blank" rel="noopener noreferrer"/);
   assert.match(body, /<button class="nav-item license" type="button" popovertarget="license-dialog" aria-haspopup="dialog">/);
-  assert.match(body, /Copyright \(c\) 2026 Fiatnorm/);
   assert.match(body, /href="\/favicon\.svg"/);
   assert.match(body, /id="brand-orange"/);
   assert.match(body, /\.files-view, \.status-view \{ width: min\(1120px, 100%\); margin: 0 auto; \}/);
@@ -213,12 +230,67 @@ test("root reports deployment configuration", async () => {
 
   response = await worker.fetch(new Request("https://example.com/"), {
     BUCKET: { get: bucket.get, head: bucket.head },
-    ACCESS_KEYS: "{}",
-    BROWSE_UUID: "browse-uuid",
+    KEYS: "{}",
+    UUID: "browse-uuid",
   });
   await assertErrorPage(response, 500, "R2 bucket binding is not configured");
 });
 
+test("KEYS supports line-by-line, multi-line JSON, and legacy variable names", async () => {
+  const bucket = makeBucket({
+    listed: [makeListedObject("a.txt"), makeListedObject("b.txt"), makeListedObject("public.txt")],
+  });
+
+  const formats = [
+    {
+      KEYS: "# Protected objects\n\na.txt: key-one\r\nb.txt = key=two",
+      UUID: "browse-uuid",
+      TZ: "UTC",
+    },
+    {
+      KEYS: '{\n  "a.txt": "key-one",\n  "b.txt": "key=two"\n}',
+      UUID: "browse-uuid",
+      TZ: "UTC",
+    },
+    {
+      ACCESS_KEYS: '{"a.txt":"key-one","b.txt":"key=two"}',
+      BROWSE_UUID: "browse-uuid",
+      DISPLAY_TIME_ZONE: "UTC",
+    },
+  ];
+
+  for (const vars of formats) {
+    const env = { BUCKET: bucket, ...vars };
+    const statusResponse = await worker.fetch(new Request("https://example.com/"), env);
+    assert.equal(statusResponse.status, 200);
+
+    const denied = await worker.fetch(new Request("https://example.com/a.txt"), env);
+    assert.equal(denied.status, 403);
+
+    const allowedA = await worker.fetch(new Request("https://example.com/a.txt?key=key-one"), env);
+    assert.equal(allowedA.status, 200);
+    assert.equal(await allowedA.text(), "body:a.txt");
+
+    const allowedB = await worker.fetch(new Request("https://example.com/b.txt?key=key%3Dtwo"), env);
+    assert.equal(allowedB.status, 200);
+    assert.equal(await allowedB.text(), "body:b.txt");
+
+    const publicList = await worker.fetch(new Request("https://example.com/_files"), env);
+    const publicHtml = await publicList.text();
+    assert.match(publicHtml, /public\.txt/);
+    assert.doesNotMatch(publicHtml, /a\.txt|b\.txt/);
+    assert.match(publicHtml, /Uploaded \(UTC\)/);
+  }
+
+  // Explicit empty KEYS must not silently fall back to legacy ACCESS_KEYS.
+  const explicitEmpty = await worker.fetch(new Request("https://example.com/"), {
+    BUCKET: bucket,
+    KEYS: "",
+    ACCESS_KEYS: '{"a.txt":"key-one"}',
+    UUID: "browse-uuid",
+  });
+  await assertErrorPage(explicitEmpty, 500, "KEYS variable is not configured");
+});
 
 test("favicon is available without R2 configuration", async () => {
   let response = await worker.fetch(new Request("https://example.com/favicon.svg"), {});
@@ -234,7 +306,6 @@ test("favicon is available without R2 configuration", async () => {
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "");
 });
-
 
 test("OPTIONS returns global CORS headers without touching configuration", async () => {
   const response = await worker.fetch(
@@ -256,13 +327,12 @@ test("OPTIONS returns global CORS headers without touching configuration", async
   assert.equal(response.headers.get("access-control-max-age"), "86400");
 });
 
-
-test("file access handles CORS, keys, downloads, GET, HEAD, 404, and 405", async () => {
+test("file access handles CORS, keys, metadata headers, downloads, GET, HEAD, 404, and 405", async () => {
   const bucket = makeBucket({ missing: ["missing.txt"] });
   const env = {
     BUCKET: bucket,
-    ACCESS_KEYS: JSON.stringify({ "private.txt": "file-key" }),
-    BROWSE_UUID: "browse-uuid",
+    KEYS: "private.txt: file-key",
+    UUID: "browse-uuid",
   };
 
   let response = await worker.fetch(new Request("https://example.com/private.txt"), env);
@@ -277,12 +347,16 @@ test("file access handles CORS, keys, downloads, GET, HEAD, 404, and 405", async
   assert.equal(await response.text(), "body:private.txt");
   assert.equal(response.headers.get("etag"), "etag-private.txt");
   assert.equal(response.headers.get("access-control-allow-origin"), "*");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("content-length"), String(Buffer.byteLength("body:private.txt")));
+  assert.equal(response.headers.get("last-modified"), new Date("2026-08-25T00:00:00.000Z").toUTCString());
 
   response = await worker.fetch(
     new Request("https://example.com/public.txt?download=1"),
     env,
   );
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("content-disposition"), "attachment; filename=\"public.txt\"; filename*=UTF-8''public.txt");
   assert.equal(await response.text(), "body:public.txt");
 
@@ -345,6 +419,7 @@ test("file access handles CORS, keys, downloads, GET, HEAD, 404, and 405", async
     env,
   );
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-length"), String(Buffer.byteLength("body:private.txt")));
   assert.equal(await response.text(), "");
   assert.deepEqual(bucket.calls.head, ["private.txt"]);
 
@@ -367,7 +442,6 @@ test("file access handles CORS, keys, downloads, GET, HEAD, 404, and 405", async
   assert.equal(response.headers.get("allow"), "GET, HEAD, OPTIONS");
 });
 
-
 test("R2 failures return a controlled error", async () => {
   const bucket = makeBucket({ failing: ["error.txt"] });
   const originalError = console.error;
@@ -376,15 +450,14 @@ test("R2 failures return a controlled error", async () => {
   try {
     const response = await worker.fetch(new Request("https://example.com/error.txt"), {
       BUCKET: bucket,
-      ACCESS_KEYS: "{}",
-      BROWSE_UUID: "browse-uuid",
+      KEYS: "{}",
+      UUID: "browse-uuid",
     });
     await assertErrorPage(response, 500, "Internal Server Error");
   } finally {
     console.error = originalError;
   }
 });
-
 
 test("public file listing excludes protected objects and safely links exact keys", async () => {
   const unusualKey = "folder/<script>& ?.txt";
@@ -397,8 +470,8 @@ test("public file listing excludes protected objects and safely links exact keys
   });
   const env = {
     BUCKET: bucket,
-    ACCESS_KEYS: JSON.stringify({ "private.txt": "file-key" }),
-    BROWSE_UUID: "browse-uuid",
+    KEYS: "private.txt: file-key",
+    UUID: "browse-uuid",
   };
 
   let response = await worker.fetch(new Request("https://example.com/_files"), env);
@@ -448,14 +521,13 @@ test("public file listing excludes protected objects and safely links exact keys
   assert.deepEqual(bucket.calls.get, [unusualKey]);
 });
 
-
 test("file listing supports an optional IANA display time zone", async () => {
   const bucket = makeBucket({ listed: [makeListedObject("public.txt")] });
   const response = await worker.fetch(new Request("https://example.com/_files"), {
     BUCKET: bucket,
-    ACCESS_KEYS: "{}",
-    BROWSE_UUID: "browse-uuid",
-    DISPLAY_TIME_ZONE: "America/New_York",
+    KEYS: "{}",
+    UUID: "browse-uuid",
+    TZ: "America/New_York",
   });
   assert.equal(response.status, 200);
   const body = await response.text();
@@ -465,7 +537,7 @@ test("file listing supports an optional IANA display time zone", async () => {
 
 test("formatter reuse preserves timezone changes and rejects invalid zones after warmup", async () => {
   const bucket = makeBucket({ listed: [makeListedObject("public.txt")] });
-  const env = { BUCKET: bucket, ACCESS_KEYS: "{}", BROWSE_UUID: "browse-uuid" };
+  const env = { BUCKET: bucket, KEYS: "{}", UUID: "browse-uuid" };
   for (const [timeZone, displayed] of [
     ["Asia/Singapore", "25 Aug 2026 08:00:00"],
     ["Asia/Singapore", "25 Aug 2026 08:00:00"],
@@ -474,34 +546,35 @@ test("formatter reuse preserves timezone changes and rejects invalid zones after
     ["Asia/Singapore", "25 Aug 2026 08:00:00"],
   ]) {
     const response = await worker.fetch(new Request("https://example.com/_files"), {
-      ...env, DISPLAY_TIME_ZONE: timeZone,
+      ...env,
+      TZ: timeZone,
     });
     assert.equal(response.status, 200);
     assert.ok((await response.text()).includes(displayed));
   }
   for (const timeZone of ["Not/A_Timezone", "Not/A_Timezone"]) {
     await assertErrorPage(await worker.fetch(new Request("https://example.com/_files"), {
-      ...env, DISPLAY_TIME_ZONE: timeZone,
-    }), 500, "Invalid DISPLAY_TIME_ZONE configuration");
+      ...env,
+      TZ: timeZone,
+    }), 500, "Invalid TZ configuration");
   }
   assert.equal(bucket.calls.list.length, 5);
 });
-
 
 test("UUID listing requires the configured variable and creates working keyed links", async () => {
   const bucket = makeBucket({
     listed: [makeListedObject("public.txt"), makeListedObject("private.txt")],
   });
-  const accessKeys = JSON.stringify({ "private.txt": "file-key&value" });
+  const keys = "private.txt: file-key&value";
 
   let response = await worker.fetch(
     new Request("https://example.com/_files?uuid=browse-uuid"),
-    { BUCKET: bucket, ACCESS_KEYS: accessKeys },
+    { BUCKET: bucket, KEYS: keys },
   );
-  await assertErrorPage(response, 500, "BROWSE_UUID variable is not configured");
+  await assertErrorPage(response, 500, "UUID variable is not configured");
   assert.equal(bucket.calls.list.length, 0);
 
-  const env = { BUCKET: bucket, ACCESS_KEYS: accessKeys, BROWSE_UUID: "browse-uuid" };
+  const env = { BUCKET: bucket, KEYS: keys, UUID: "browse-uuid" };
   response = await worker.fetch(
     new Request("https://example.com/_files?uuid=wrong"),
     env,
@@ -580,14 +653,13 @@ test("UUID listing requires the configured variable and creates working keyed li
   assert.equal(bucket.calls.list.length, listCalls);
 });
 
-
 test("full pages stay bounded under concurrent requests and recover after an R2 failure", async () => {
   const objects = Array.from({ length: 200 }, (_, index) => makeListedObject(`file-${index}.txt`));
   const calls = { list: 0, reads: 0 };
   let failing = false;
   const env = {
-    ACCESS_KEYS: "{}",
-    BROWSE_UUID: "browse-uuid",
+    KEYS: "{}",
+    UUID: "browse-uuid",
     BUCKET: {
       async list(options) {
         calls.list += 1;
@@ -635,7 +707,7 @@ test("file listing uses bounded cursor pagination and controls R2 errors", async
       },
     },
   });
-  const env = { BUCKET: bucket, ACCESS_KEYS: "{}", BROWSE_UUID: "browse-uuid" };
+  const env = { BUCKET: bucket, KEYS: "{}", UUID: "browse-uuid" };
 
   let response = await worker.fetch(new Request("https://example.com/_files"), env);
   assert.equal(response.status, 200);
@@ -669,8 +741,8 @@ test("file listing uses bounded cursor pagination and controls R2 errors", async
   });
   const protectedEnv = {
     BUCKET: protectedBucket,
-    ACCESS_KEYS: JSON.stringify({ "private.txt": "private-key" }),
-    BROWSE_UUID: "browse-uuid",
+    KEYS: "private.txt: private-key",
+    UUID: "browse-uuid",
   };
   response = await worker.fetch(
     new Request("https://example.com/_files?uuid=browse-uuid"),
@@ -720,8 +792,8 @@ test("file listing uses bounded cursor pagination and controls R2 errors", async
   try {
     response = await worker.fetch(new Request("https://example.com/_files"), {
       BUCKET: invalidPaginationBuckets[0],
-      ACCESS_KEYS: "{}",
-      BROWSE_UUID: "browse-uuid",
+      KEYS: "{}",
+      UUID: "browse-uuid",
     });
     await assertErrorPage(response, 500, "Internal Server Error");
 
@@ -729,16 +801,16 @@ test("file listing uses bounded cursor pagination and controls R2 errors", async
       new Request("https://example.com/_files?cursor=repeated"),
       {
         BUCKET: invalidPaginationBuckets[1],
-        ACCESS_KEYS: "{}",
-        BROWSE_UUID: "browse-uuid",
+        KEYS: "{}",
+        UUID: "browse-uuid",
       },
     );
     await assertErrorPage(response, 500, "Internal Server Error");
 
     response = await worker.fetch(new Request("https://example.com/_files"), {
       BUCKET: failingBucket,
-      ACCESS_KEYS: "{}",
-      BROWSE_UUID: "browse-uuid",
+      KEYS: "{}",
+      UUID: "browse-uuid",
     });
     await assertErrorPage(response, 500, "Internal Server Error");
   } finally {
