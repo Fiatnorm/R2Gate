@@ -1,4 +1,4 @@
-# R2Gate v2026.12.22.01
+# R2Gate v2026.12.22.02
 
 [![CI](https://github.com/Fiatnorm/R2Gate/actions/workflows/ci.yml/badge.svg)](https://github.com/Fiatnorm/R2Gate/actions/workflows/ci.yml)
 
@@ -10,7 +10,7 @@ R2Gate 是运行在 Cloudflare Workers 或 Cloudflare Pages 上的轻量 R2 文�
 
 - **双平台单文件**：Cloudflare Workers（控制台粘贴 / Wrangler CLI）与 Cloudflare Pages 共用单个 [dist/_worker.js](dist/_worker.js)。
 - **文件访问鉴权**：公开直链、受保护密钥直链、强制下载（`download=1`）与全局跨域读取（CORS）。
-- **轻量无刷新浏览**：首页 `/` 自动跳转至 `/_files` 文件页（与 `/_status` 状态页对称），浏览器标题栏统一为 `R2Gate`；侧栏保留 `Status` 在 `Files` 上方的顺序，页面切换与分页采用无刷新 SPA 导航，点击左上角 `R2Gate` 图标可整页刷新返回 `/_files`，支持浅暗双主题、一键复制链接与移动端正圆形纯图标操作按钮。
+- **轻量无刷新浏览**：无参数访问 `/` 自动 `302` 跳转至 `/_files` 文件页（与 `/_status` 状态页对称），浏览器标题栏统一为 `R2Gate`；侧栏保留 `Status` 在 `Files` 上方的顺序，页面切换与分页采用无刷新 SPA 导航，点击左上角 `R2Gate` 图标可整页刷新返回 `/_files`，支持浅暗双主题、一键复制链接与移动端正圆形纯图标操作按钮。
 - **S3 兼容上传**：本地 Python 脚本通过 R2 S3 Compatible API 创建或覆盖对象，自动识别常见 MIME 类型。
 
 ## 快速部署
@@ -49,24 +49,22 @@ npx wrangler deploy
 | `TOKEN` | 文本变量 | 是 | 查看全部文件的自定义口令（最长 128 字符，不含首尾空格） |
 | `TZ` | 文本变量 | 否 | IANA 时区名称，默认 `Asia/Singapore`（页面显示 `GMT+8`） |
 
-### `KEYS` 写法（任选一种）
+### `KEYS` 写法
 
-推荐直观的**逐行格式**（支持 `#` 注释与空行，分隔符可用 `:` 或 `=`，不允许重复键）：
-
-```text
-# 公开文件不需要写在这里
-DanFeng_bestip.txt: fzj35lv4t3
-RackNerd-AGX-Router.txt: 0xdc16316v
-folder/report.pdf = my-secret-key
-```
-
-也支持**单行或多行 JSON** 格式：
+仅支持**单行或多行 JSON 对象**（其他格式一律拒绝并返回配置错误），键为 R2 Object Key，值为非空访问密钥（均不超过 4096 字符）。公开对象直接省略，全公开填 `{}`：
 
 ```json
 {
   "DanFeng_bestip.txt": "fzj35lv4t3",
-  "RackNerd-AGX-Router.txt": "0xdc16316v"
+  "RackNerd-AGX-Router.txt": "0xdc16316v",
+  "folder/report.pdf": "my-secret-key"
 }
+```
+
+单行写法示例：
+
+```json
+{"DanFeng_bestip.txt":"fzj35lv4t3","RackNerd-AGX-Router.txt":"0xdc16316v"}
 ```
 
 ## 使用方式
@@ -94,13 +92,13 @@ https://example.com/_files?object=files/private.txt&key=file-key
 ### 网页浏览与状态检查
 
 ```text
-# 首页（302 跳转至 /_files）
+# 首页（无参数时 302 跳转至 /_files；带查询参数返回 400）
 https://example.com/
 
 # 公开文件列表
 https://example.com/_files
 
-# 全部文件（含受保护文件；访问 /?token=... 也会自动保留参数跳转）
+# 全部文件（含受保护文件；仅支持 /_files?token=... 规范形式）
 https://example.com/_files?token=your-token
 
 # 服务状态页

@@ -411,15 +411,19 @@ const APP_STYLES = `
     }
 `;
 
+const HTML_ESCAPE_MAP = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
 function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (character) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  })[character]);
+  return String(value).replace(/[&<>"']/g, (character) => HTML_ESCAPE_MAP[character]);
 }
+
+const LICENSE_BODY_HTML = escapeHtml(LICENSE_TEXT.replace(/^MIT License\n\n/, ""));
 
 function databaseIcon() {
   return `<svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true">
@@ -444,7 +448,7 @@ function navigation(activePage, filesEnabled = true) {
 }
 
 function appPage({ activePage, content, filesEnabled = true }) {
-  const licenseDialog = `<section class="license-dialog" id="license-dialog" popover role="dialog" aria-labelledby="license-title"><header class="license-dialog-header"><h2 class="license-dialog-title" id="license-title">MIT License</h2><button class="license-close" type="button" popovertarget="license-dialog" popovertargetaction="hide" aria-label="Close MIT License" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre class="license-copy">${escapeHtml(LICENSE_TEXT.replace(/^MIT License\n\n/, ""))}</pre></section>`;
+  const licenseDialog = `<section class="license-dialog" id="license-dialog" popover role="dialog" aria-labelledby="license-title"><header class="license-dialog-header"><h2 class="license-dialog-title" id="license-title">MIT License</h2><button class="license-close" type="button" popovertarget="license-dialog" popovertargetaction="hide" aria-label="Close MIT License" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><pre class="license-copy">${LICENSE_BODY_HTML}</pre></section>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -512,58 +516,26 @@ async function cursorAccessToken(hmacKey, cursor) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// Accepts either JSON (single-line or multi-line) or plain "path: secret" / "path = secret" lines.
+// Accepts single-line or multi-line JSON object entries mapping object keys to non-empty secrets.
 function parseAccessKeys(raw) {
-  const trimmed = raw.trim();
-  const map = Object.create(null);
-
-  if (trimmed.startsWith("{")) {
-    const parsed = JSON.parse(trimmed);
-    if (parsed === null || Array.isArray(parsed) || typeof parsed !== "object") {
-      throw new Error();
-    }
-    for (const [objectKey, value] of Object.entries(parsed)) {
-      if (
-        !objectKey ||
-        !objectKey.trim() ||
-        objectKey.length > MAX_QUERY_VALUE_LENGTH ||
-        typeof value !== "string" ||
-        !value.trim() ||
-        value.length > MAX_QUERY_VALUE_LENGTH
-      ) {
-        throw new Error();
-      }
-      map[objectKey] = value;
-    }
-    return map;
+  const parsed = JSON.parse(raw);
+  if (parsed === null || Array.isArray(parsed) || typeof parsed !== "object") {
+    throw new Error();
   }
 
-  for (const rawLine of raw.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-
-    const colonIndex = line.indexOf(":");
-    const equalIndex = line.indexOf("=");
-    let separatorIndex = -1;
-    if (colonIndex !== -1 && equalIndex !== -1) {
-      separatorIndex = Math.min(colonIndex, equalIndex);
-    } else {
-      separatorIndex = colonIndex !== -1 ? colonIndex : equalIndex;
-    }
-    if (separatorIndex === -1) throw new Error();
-
-    const objectKey = line.slice(0, separatorIndex).trim();
-    const secret = line.slice(separatorIndex + 1).trim();
+  const map = Object.create(null);
+  for (const [objectKey, value] of Object.entries(parsed)) {
     if (
       !objectKey ||
+      !objectKey.trim() ||
       objectKey.length > MAX_QUERY_VALUE_LENGTH ||
-      !secret ||
-      secret.length > MAX_QUERY_VALUE_LENGTH ||
-      Object.hasOwn(map, objectKey)
+      typeof value !== "string" ||
+      !value.trim() ||
+      value.length > MAX_QUERY_VALUE_LENGTH
     ) {
       throw new Error();
     }
-    map[objectKey] = secret;
+    map[objectKey] = value;
   }
 
   return map;
@@ -573,20 +545,10 @@ function requiredKeyFor(accessKeys, objectKey) {
   return Object.hasOwn(accessKeys, objectKey) ? accessKeys[objectKey] : "";
 }
 
-function objectHref(objectKey, requiredKey) {
+function objectHref(objectKey, requiredKey, download = false) {
   const params = new URLSearchParams({ object: objectKey });
-  if (requiredKey) {
-    params.set("key", requiredKey);
-  }
-  return `${FILES_PATH}?${params}`;
-}
-
-function objectDownloadHref(objectKey, requiredKey) {
-  const params = new URLSearchParams({ object: objectKey });
-  if (requiredKey) {
-    params.set("key", requiredKey);
-  }
-  params.set("download", "1");
+  if (requiredKey) params.set("key", requiredKey);
+  if (download) params.set("download", "1");
   return `${FILES_PATH}?${params}`;
 }
 
@@ -664,23 +626,25 @@ function filesPage({ objects, accessKeys, showAll, nextCursor, nextSig, timeZone
   const timeZoneLabel = timeZone === DEFAULT_TIME_ZONE
     ? "GMT+8"
     : timeZone;
+  const safeTimeZoneLabel = escapeHtml(timeZoneLabel);
   const rows = objects.map((object) => {
     const requiredKey = requiredKeyFor(accessKeys, object.key);
-    const href = objectHref(object.key, requiredKey);
-    const downloadHref = objectDownloadHref(object.key, requiredKey);
-    const filename = objectFilename(object.key);
+    const safeKey = escapeHtml(object.key);
+    const safeHref = escapeHtml(objectHref(object.key, requiredKey));
+    const downloadHref = escapeHtml(objectHref(object.key, requiredKey, true));
+    const filename = escapeHtml(objectFilename(object.key));
     const visibility = requiredKey ? "Protected" : "Public";
     const type = escapeHtml(formatContentType(object));
     const size = escapeHtml(formatSize(object.size));
     const uploaded = escapeHtml(formatUploaded(object.uploaded, uploadedFormatter));
-    return `<li class="file-row"><div class="file-main" title="${escapeHtml(object.key)}">
+    return `<li class="file-row"><div class="file-main" title="${safeKey}">
       <span class="file-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4V20H7Z"/><path d="M14 3.5V8h4M10 12h5M10 15h5"/></svg></span>
-      <span class="object-cell"><span class="object-name">${escapeHtml(object.key)}</span><span class="object-meta"><span class="meta-primary">${type} · ${size}</span><span class="meta-date">${uploaded} ${escapeHtml(timeZoneLabel)}</span></span></span>
+      <span class="object-cell"><span class="object-name">${safeKey}</span><span class="object-meta"><span class="meta-primary">${type} · ${size}</span><span class="meta-date">${uploaded} ${safeTimeZoneLabel}</span></span></span>
       <span class="access-badge ${requiredKey ? "protected" : "public"}">${visibility}</span>
       <span class="type-cell" title="${type}"><bdi>${type}</bdi></span>
       <span class="size-cell">${size}</span>
       <span class="date-cell">${uploaded}</span>
-    </div><button class="copy-button" type="button" data-copy-href="${escapeHtml(href)}" aria-label="Copy link for ${escapeHtml(object.key)}" title="Copy link for ${escapeHtml(object.key)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></svg><span class="copy-label">Copy</span></button><a class="open-button" href="${escapeHtml(href)}" rel="noreferrer" aria-label="Open ${escapeHtml(object.key)}" title="Open ${escapeHtml(object.key)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 21H4V3h9l5 5v5M13 3v5h5"/><path d="M21 16h-6v6M15 16l7 7"/></svg><span class="open-label">Open</span></a><a class="download-button" href="${escapeHtml(downloadHref)}" download="${escapeHtml(filename)}" rel="noreferrer" aria-label="Download ${escapeHtml(object.key)}" title="Download ${escapeHtml(object.key)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"></path></svg><span class="download-label">Download</span></a></li>`;
+    </div><button class="copy-button" type="button" data-copy-href="${safeHref}" aria-label="Copy link for ${safeKey}" title="Copy link for ${safeKey}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></svg><span class="copy-label">Copy</span></button><a class="open-button" href="${safeHref}" rel="noreferrer" aria-label="Open ${safeKey}" title="Open ${safeKey}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 21H4V3h9l5 5v5M13 3v5h5"/><path d="M21 16h-6v6M15 16l7 7"/></svg><span class="open-label">Open</span></a><a class="download-button" href="${downloadHref}" download="${filename}" rel="noreferrer" aria-label="Download ${safeKey}" title="Download ${safeKey}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"></path></svg><span class="download-label">Download</span></a></li>`;
   }).join("");
 
   let nextLink = "";
@@ -698,7 +662,7 @@ function filesPage({ objects, accessKeys, showAll, nextCursor, nextSig, timeZone
     : "";
   const content = `<section class="files-view"><header class="page-header"><div><p class="eyebrow">${showAll ? "Authorized scope" : "Public scope"}</p><h1>${scope}</h1></div><span class="scope-chip ${showAll ? "protected" : "public"}">${showAll ? "Protected Access" : "Public Access"}</span></header>
     ${note}
-    ${rows ? `<section class="file-list" aria-label="${scope}"><div class="file-list-head" aria-hidden="true"><span class="file-list-head-main"><span></span><span>Object key</span><span>Access</span><span>Type</span><span>Size</span><span>Uploaded (${escapeHtml(timeZoneLabel)})</span></span><span>Copy</span><span>Open</span><span>Download</span></div><ul>${rows}</ul></section>` : `<p class="empty">${emptyMessage}</p>`}
+    ${rows ? `<section class="file-list" aria-label="${scope}"><div class="file-list-head" aria-hidden="true"><span class="file-list-head-main"><span></span><span>Object key</span><span>Access</span><span>Type</span><span>Size</span><span>Uploaded (${safeTimeZoneLabel})</span></span><span>Copy</span><span>Open</span><span>Download</span></div><ul>${rows}</ul></section>` : `<p class="empty">${emptyMessage}</p>`}
     ${nextLink}</section>`;
   return appPage({ activePage: "files", content });
 }
@@ -751,6 +715,7 @@ export default {
           ...CORS_HEADERS,
           "cache-control": "public, max-age=86400",
           "content-type": "image/svg+xml; charset=utf-8",
+          "x-content-type-options": "nosniff",
         },
       });
     }
@@ -805,7 +770,7 @@ export default {
     }
 
     if (url.pathname === "/") {
-      if (url.searchParams.has("object")) {
+      if (url.search) {
         return errorResponse(400, "Bad Request", isHead);
       }
       return new Response(null, {
@@ -816,7 +781,7 @@ export default {
           "referrer-policy": "no-referrer",
           "x-content-type-options": "nosniff",
           "x-robots-tag": "noindex, nofollow, noarchive",
-          location: `${FILES_PATH}${url.search}`,
+          location: FILES_PATH,
         },
       });
     }

@@ -203,30 +203,23 @@ test("root reports deployment configuration and rejects legacy variable names", 
   });
   await assertErrorPage(response, 500, "TOKEN variable is not configured");
 
-  response = await worker.fetch(new Request("https://example.com/"), {
-    BUCKET: bucket,
-    KEYS: "{not-json",
-    TOKEN: "browse-token",
-  });
-  await assertErrorPage(response, 500, "Invalid KEYS configuration");
-
-  response = await worker.fetch(new Request("https://example.com/"), {
-    BUCKET: bucket,
-    KEYS: JSON.stringify({ "private.txt": 123 }),
-    TOKEN: "browse-token",
-  });
-  await assertErrorPage(response, 500, "Invalid KEYS configuration");
-
   for (const invalidKeys of [
+    "[]",
+    "null",
+    '"string"',
+    "123",
+    "{not-json",
+    JSON.stringify({ "private.txt": 123 }),
     JSON.stringify({ "private.txt": "" }),
     JSON.stringify({ "private.txt": "   " }),
     JSON.stringify({ "": "file-key" }),
+    JSON.stringify({ "   ": "file-key" }),
     JSON.stringify({ "private.txt": "x".repeat(4097) }),
+    JSON.stringify({ ["x".repeat(4097)]: "file-key" }),
+    "# All files are public",
+    "private.txt: file-key",
+    "private.txt = file-key",
     "missing-separator",
-    "private.txt: ",
-    ": secret",
-    "dup.txt: one\ndup.txt: two",
-    `private.txt: ${"x".repeat(4097)}`,
   ]) {
     response = await worker.fetch(new Request("https://example.com/"), {
       BUCKET: bucket,
@@ -295,13 +288,35 @@ test("root reports deployment configuration and rejects legacy variable names", 
   assert.equal(await rootResponse.text(), "");
   assert.equal(bucket.calls.list.length, listCallsBeforeRedirect);
 
-  const rootHeadResponse = await worker.fetch(new Request("https://example.com/?token=my-token", { method: "HEAD" }), {
+  const rootHeadResponse = await worker.fetch(new Request("https://example.com/", { method: "HEAD" }), {
     BUCKET: bucket,
     KEYS: "{}",
     TOKEN: "my-token",
   });
   assert.equal(rootHeadResponse.status, 302);
-  assert.equal(rootHeadResponse.headers.get("location"), "/_files?token=my-token");
+  assert.equal(rootHeadResponse.headers.get("location"), "/_files");
+  assert.equal(bucket.calls.list.length, listCallsBeforeRedirect);
+
+  for (const rejectedRoot of [
+    "https://example.com/?token=my-token",
+    "https://example.com/?object=public.txt",
+    "https://example.com/?cursor=next",
+    "https://example.com/?sig=abc",
+    "https://example.com/?foo=bar",
+  ]) {
+    const rejected = await worker.fetch(new Request(rejectedRoot), {
+      BUCKET: bucket,
+      KEYS: "{}",
+      TOKEN: "my-token",
+    });
+    await assertErrorPage(rejected, 400, "Bad Request");
+  }
+  const rejectedHead = await worker.fetch(
+    new Request("https://example.com/?token=my-token", { method: "HEAD" }),
+    { BUCKET: bucket, KEYS: "{}", TOKEN: "my-token" },
+  );
+  assert.equal(rejectedHead.status, 400);
+  assert.equal(await rejectedHead.text(), "");
   assert.equal(bucket.calls.list.length, listCallsBeforeRedirect);
 
   const homeResponse = await worker.fetch(new Request("https://example.com/_files"), {
@@ -333,33 +348,26 @@ test("root reports deployment configuration and rejects legacy variable names", 
   ]);
 });
 
-test("KEYS supports line-by-line and multi-line JSON formats", async () => {
+test("KEYS supports single-line and multi-line JSON formats only", async () => {
   const bucket = makeBucket({
     listed: [makeListedObject("a.txt"), makeListedObject("b.txt"), makeListedObject("public.txt")],
   });
 
   const formats = [
-    {
-      KEYS: "# Protected objects\n\na.txt: key-one\r\nb.txt = key=two",
-      TOKEN: "short",
-      TZ: "UTC",
-    },
-    {
-      KEYS: '{\n  "a.txt": "key-one",\n  "b.txt": "key=two"\n}',
-      TOKEN: "short",
-      TZ: "UTC",
-    },
+    '{"a.txt":"key:one","b.txt":"key=two"}',
+    '{\n  "a.txt": "key:one",\n  "b.txt": "key=two"\n}',
   ];
 
-  for (const vars of formats) {
-    const env = { BUCKET: bucket, ...vars };
+  for (const rawKeys of formats) {
+    const env = { BUCKET: bucket, KEYS: rawKeys, TOKEN: "short", TZ: "UTC" };
+
     const statusResponse = await worker.fetch(new Request("https://example.com/_status"), env);
     assert.equal(statusResponse.status, 200);
 
     const denied = await worker.fetch(new Request("https://example.com/a.txt"), env);
     assert.equal(denied.status, 403);
 
-    const allowedA = await worker.fetch(new Request("https://example.com/a.txt?key=key-one"), env);
+    const allowedA = await worker.fetch(new Request("https://example.com/a.txt?key=key%3Aone"), env);
     assert.equal(allowedA.status, 200);
     assert.equal(await allowedA.text(), "body:a.txt");
 
@@ -372,6 +380,31 @@ test("KEYS supports line-by-line and multi-line JSON formats", async () => {
     assert.match(publicHtml, /public\.txt/);
     assert.doesNotMatch(publicHtml, /a\.txt|b\.txt/);
     assert.match(publicHtml, /Uploaded \(UTC\)/);
+  }
+
+  const allPublicEnv = {
+    BUCKET: bucket,
+    KEYS: "{}",
+    TOKEN: "short",
+  };
+  const allPublicList = await worker.fetch(new Request("https://example.com/_files"), allPublicEnv);
+  assert.equal(allPublicList.status, 200);
+  const allPublicHtml = await allPublicList.text();
+  assert.match(allPublicHtml, /a\.txt/);
+  assert.match(allPublicHtml, /b\.txt/);
+  assert.match(allPublicHtml, /public\.txt/);
+
+  for (const rejectedKeys of [
+    "# All files are public",
+    "a.txt: key-one",
+    "b.txt = key=two",
+  ]) {
+    const rejected = await worker.fetch(new Request("https://example.com/_status"), {
+      BUCKET: bucket,
+      KEYS: rejectedKeys,
+      TOKEN: "short",
+    });
+    await assertErrorPage(rejected, 500, "Invalid KEYS configuration");
   }
 });
 
@@ -414,7 +447,7 @@ test("file access handles CORS, keys, metadata headers, downloads, GET, HEAD, 40
   const bucket = makeBucket({ missing: ["missing.txt"] });
   const env = {
     BUCKET: bucket,
-    KEYS: "private.txt: file-key",
+    KEYS: JSON.stringify({ "private.txt": "file-key" }),
     TOKEN: "browse-token",
   };
 
@@ -553,7 +586,7 @@ test("public file listing excludes protected objects and safely links exact keys
   });
   const env = {
     BUCKET: bucket,
-    KEYS: "private.txt: file-key",
+    KEYS: JSON.stringify({ "private.txt": "file-key" }),
     TOKEN: "browse-token",
   };
 
@@ -650,7 +683,7 @@ test("TOKEN listing requires the configured variable and creates working keyed l
   const bucket = makeBucket({
     listed: [makeListedObject("public.txt"), makeListedObject("private.txt")],
   });
-  const keys = "private.txt: file-key&value";
+  const keys = JSON.stringify({ "private.txt": "file-key&value" });
 
   let response = await worker.fetch(
     new Request("https://example.com/_files?token=browse-token"),
@@ -836,7 +869,7 @@ test("file listing uses bounded cursor pagination and controls R2 errors", async
   });
   const protectedEnv = {
     BUCKET: protectedBucket,
-    KEYS: "private.txt: private-key",
+    KEYS: JSON.stringify({ "private.txt": "private-key" }),
     TOKEN: "browse-token",
   };
   response = await worker.fetch(

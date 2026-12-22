@@ -30,7 +30,7 @@ const findObject = (key) => {
 };
 
 const env = {
-  KEYS: "# Local preview keys\nprivate.txt: preview-key&value",
+  KEYS: JSON.stringify({ "private.txt": "preview-key&value" }),
   TOKEN: "preview-token",
   BUCKET: {
     list: async () => ({ objects, truncated: false }),

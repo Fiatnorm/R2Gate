@@ -1,10 +1,10 @@
 # R2Gate · 网页端设计规范
 
-本文档记录 **R2Gate v2026.12.22.01** 网页端（`/_files` Files、`/` 重定向与配置错误页、`/_status` Status）的视觉风格、排版布局、色彩语义、交互动效与响应式适配约定。
+本文档记录 **R2Gate v2026.12.22.02** 网页端（`/_files` Files、`/` 无参重定向与配置错误页、`/_status` Status）的视觉风格、排版布局、色彩语义、交互动效与响应式适配约定。
 
 ## 设计理念
 
-- **面向最终用户，克制直观**：默认打开 `/` 会跳转至规范路径 `/_files`（与 `/_status` 对称）展示 Files 文件浏览页，只展示文件浏览与运行状态所需信息，不引入上传、删除、登录、统计或后台管理入口。
+- **面向最终用户，克制直观**：无参数访问 `/` 会 `302` 重定向至规范路径 `/_files`（与 `/_status` 对称）展示 Files 文件浏览页；`/` 携带查询参数（如 `/?token=...`）返回 `400` 错误状态页，强制使用规范路径 `/_files?token=...`。页面只展示文件浏览与运行状态所需信息，不引入上传、删除、登录、统计或后台管理入口。
 - **壳层持久，无刷新切换**：所有页面统一使用 `<title>R2Gate</title>`，共用 `1200px` 最大内容宽度、顶栏、导航栏、橙色数据库图标、浅暗双主题与内置 MIT License 弹窗。内部页面跳转与分页通过 History API + 同源 `fetch` + `DOMParser` 仅替换主内容与导航状态，避免整页刷新与主题闪烁。
 - **零外部依赖**：HTML、CSS、SVG 与轻量 UI 脚本全部内嵌于 [dist/_worker.js](dist/_worker.js)，不请求外部字体、图片或 CDN 脚本。
 
@@ -74,5 +74,5 @@
 - 桌面（`1440px`）、平板（`1024px`）、手机（`390px`）与超窄屏（`320px`）下亮暗双主题均无横向滚动、按钮不重叠。
 - 桌面端 `application/octet-stream` 完整显示，超长 MIME 类型省略前半部分并保留后半部分；`title` 可查看完整值。
 - 移动端与平板端 `Copy` / `Open` / `Download` 均为正圆形纯图标按钮，`Public` / `Protected` 徽标不被挤压或裁剪。
-- `/`（配置有效时）`302` 跳转至 `/_files`，`/_status` 打开 Status 页，所有页面 `<title>` 统一为 `R2Gate`；切换 `Status`、`Files` 与分页不触发整页刷新，点击 `R2Gate` 图标会整页刷新返回 `/_files`。
+- 无参数 `/`（配置有效时）`302` 跳转至 `/_files`，`/?token=...` 等带参请求返回 `400`；`/_status` 打开 Status 页，所有页面 `<title>` 统一为 `R2Gate`；切换 `Status`、`Files` 与分页不触发整页刷新，点击 `R2Gate` 图标会整页刷新返回 `/_files`。
 - 修改 `APP_SCRIPT` 后必须同步更新 `PAGE_HEADERS["content-security-policy"]` 中的 SHA-256 哈希并通过 `tests/test_worker.mjs`。
